@@ -804,6 +804,11 @@ try {
         & $packageScript -Source $packageExisting.Source -ReleaseDir $packageExisting.Release -Version $repoVersion | Out-Null
     } 'a same-version archive with different bytes is never replaced'
     Assert-True ((Get-Content -LiteralPath $existingZip -Raw) -match 'already-published-different-bytes') 'the published archive survives the refusal'
+    & $packageScript -Source $packageExisting.Source -ReleaseDir $packageExisting.Release -Version $repoVersion -RebuildCandidate 3>$null | Out-Null
+    $rebuiltHash = Hash-Of $existingZip
+    Assert-True ((Get-Item -LiteralPath $existingZip).Length -gt 1000) 'explicit -RebuildCandidate replaces an unpublished local candidate'
+    $rebuiltLedger = Get-Content -LiteralPath (Join-Path $packageExisting.Release 'SHA256SUMS.txt') -Raw
+    Assert-True ($rebuiltLedger -match [regex]::Escape($rebuiltHash)) 'rebuild updates the checksum ledger to the new candidate'
 
     $packageConcurrent = New-PackageFixture -Root (Join-Path $sandbox 'package-concurrent')
     & $packageScript -Source $packageConcurrent.Source -ReleaseDir $packageConcurrent.Release -Version $repoVersion | Out-Null

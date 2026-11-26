@@ -4,6 +4,9 @@ param(
     [string]$Runtime = 'win-x64',
     [string]$Version,
     [switch]$KeepTemporary,
+    # Explicit distinction between rebuilding an unpublished local candidate and replacing a
+    # published artifact. Without it, a same-version archive with different bytes is refused.
+    [switch]$RebuildCandidate,
     # Test seam: invoked at named transaction points so race/corruption regressions can be
     # deterministic instead of timing-based. Not part of the documented packaging interface.
     [scriptblock]$FaultHook = $null
@@ -398,45 +401,53 @@ try {
 
         $published = Invoke-WithPublishLock -LockPath (Join-Path $releaseRoot '.package.lock') -Action {
             $keepExisting = $false
-            if ($destinationExisted) {
+            $previousArchive = $null
+            if (Test-Path -LiteralPath $destination -PathType Leaf) {
                 $existingHash = Get-FileSha256 $destination
-                if (-not $existingHash.Equals($archiveHash, [System.StringComparison]::OrdinalIgnoreCase)) {
-                    throw "Refusing to replace the published archive '$name' with different bytes (existing $existingHash, candidate $archiveHash). Bump VERSION for a new generation."
+                if ($existingHash.Equals($archiveHash, [System.StringComparison]::OrdinalIgnoreCase)) {
+                    # Deterministic rebuild of the same generation: keep the existing artefact.
+                    $keepExisting = $true
                 }
-
-                # Deterministic rebuild of the same generation: keep the existing artefact.
-                $keepExisting = $true
+                elseif (-not $RebuildCandidate) {
+                    throw "Refusing to replace the published archive '$name' with different bytes (existing $existingHash, candidate $archiveHash). Bump VERSION for a new generation, or use -RebuildCandidate for an unpublished local candidate."
+                }
+                else {
+                    Write-Warning "Rebuilding the unpublished local candidate '$name' (existing $existingHash -> $archiveHash)."
+                    $previousArchive = Join-Path $releaseRoot ('.' + $name + '.previous-' + [Guid]::NewGuid().ToString('N'))
+                    [IO.File]::Move($destination, $previousArchive)
+                }
             }
 
-            if (-not $keepExisting) {
-                $staged = Join-Path $releaseRoot ('.' + $name + '.staging-' + [Guid]::NewGuid().ToString('N'))
-                try {
-                    [IO.File]::Copy($zipTemporary, $staged, $false)
-                    $stream = [IO.File]::Open($staged, [IO.FileMode]::Open, [IO.FileAccess]::ReadWrite, [IO.FileShare]::None)
-                    try { $stream.Flush($true) } finally { $stream.Dispose() }
-                    if (-not (Get-FileSha256 $staged).Equals($archiveHash, [System.StringComparison]::OrdinalIgnoreCase)) {
-                        throw "The staged release copy does not match the verified archive."
-                    }
+            $publishedNew = $false
+            try {
+                if (-not $keepExisting) {
+                    $staged = Join-Path $releaseRoot ('.' + $name + '.staging-' + [Guid]::NewGuid().ToString('N'))
+                    try {
+                        [IO.File]::Copy($zipTemporary, $staged, $false)
+                        $stream = [IO.File]::Open($staged, [IO.FileMode]::Open, [IO.FileAccess]::ReadWrite, [IO.FileShare]::None)
+                        try { $stream.Flush($true) } finally { $stream.Dispose() }
+                        if (-not (Get-FileSha256 $staged).Equals($archiveHash, [System.StringComparison]::OrdinalIgnoreCase)) {
+                            throw "The staged release copy does not match the verified archive."
+                        }
 
-                    if (Test-Path -LiteralPath $destination -PathType Leaf) {
-                        # Another non-cooperating writer created it while we held the lock.
-                        $now = Get-FileSha256 $destination
-                        if (-not $now.Equals($archiveHash, [System.StringComparison]::OrdinalIgnoreCase)) {
-                            throw "Refusing to replace a concurrently published archive with different bytes: $destination"
+                        if (Test-Path -LiteralPath $destination -PathType Leaf) {
+                            # Another non-cooperating writer created it while we held the lock.
+                            $now = Get-FileSha256 $destination
+                            if (-not $now.Equals($archiveHash, [System.StringComparison]::OrdinalIgnoreCase)) {
+                                throw "Refusing to replace a concurrently published archive with different bytes: $destination"
+                            }
+                        }
+                        else {
+                            [IO.File]::Move($staged, $destination)
+                            $publishedNew = $true
                         }
                     }
-                    else {
-                        [IO.File]::Move($staged, $destination)
+                    finally {
+                        if (Test-Path -LiteralPath $staged) { Remove-Item -LiteralPath $staged -Force }
                     }
                 }
-                finally {
-                    if (Test-Path -LiteralPath $staged) { Remove-Item -LiteralPath $staged -Force }
-                }
-            }
 
-            # Replace the ledger atomically. If the write fails, remove an archive this run was
-            # the first to publish so the last verified release state stays intact.
-            try {
+                # Replace the ledger atomically. Any failure restores the previous local state.
                 $lines = if (Test-Path -LiteralPath $sumsPath) { @(Get-Content -LiteralPath $sumsPath) } else { @() }
                 $lines = @($lines | Where-Object {
                     $_ -notmatch ([regex]::Escape($name) + '$') -and
@@ -447,10 +458,17 @@ try {
                 Write-DurableText -Path $sumsPath -Text (($lines -join [Environment]::NewLine) + [Environment]::NewLine)
             }
             catch {
-                if (-not $destinationExisted -and (Test-Path -LiteralPath $destination)) {
+                if ($publishedNew -and (Test-Path -LiteralPath $destination)) {
                     try { Remove-Item -LiteralPath $destination -Force } catch { }
                 }
+                if ($null -ne $previousArchive -and (Test-Path -LiteralPath $previousArchive)) {
+                    try { [IO.File]::Move($previousArchive, $destination) } catch { }
+                }
                 throw
+            }
+
+            if ($null -ne $previousArchive -and (Test-Path -LiteralPath $previousArchive)) {
+                Remove-Item -LiteralPath $previousArchive -Force
             }
 
             [pscustomobject]@{
