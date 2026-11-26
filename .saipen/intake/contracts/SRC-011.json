@@ -1,8 +1,14 @@
 {
-  "clauses": {},
-  "derived_at": null,
+  "clauses": {
+    "SRC-011:R001": {
+      "actionable": true,
+      "class": "requirement",
+      "text": "Autonomous night shift Wave A-J: history persistence safety, cross-session lease, durable finalization, recovery identity, packaging integrity, release truth, hardware acceptance, performance, maintenance readiness"
+    }
+  },
+  "derived_at": "2026-11-26T23:43:06Z",
   "derived_from": "SRC-011",
-  "interpretation_revision": 0,
+  "interpretation_revision": 1,
   "schema_version": 1,
   "source_sha256": "d1b81ee053d5ea04e9b147145994009f8e5d3a8ff7435389ec89010fa7e4e808"
 }

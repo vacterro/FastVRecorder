@@ -1,0 +1,44 @@
+{
+  "op_id": "source.requirement_add-df0ecb7031604d4fa20d0fbde309b0ad",
+  "operation": "source.requirement_add",
+  "created_at": "2026-11-26T23:43:06Z",
+  "agent": "saipen",
+  "project_identity": "v:\\___vac\\__k\\__code\\_py\\_fastvrecorder",
+  "project_lineage": "lineage-259f15286ad243239aa52a2616060cea",
+  "semantic_payload_hash": "b8c79867226ca619",
+  "preconditions": {
+    ".saipen/intake/contracts/SRC-011.json": "834b67c9e6c0c54d",
+    ".saipen/intake/contracts/SRC-011.r001.json": "",
+    ".saipen/intake/coverage/SRC-011.json": "05f91c8e61028a81"
+  },
+  "read_preconditions": {},
+  "verification_policy": "core_fast",
+  "status": "COMMITTED",
+  "progress_index": 3,
+  "targets": [
+    {
+      "path": ".saipen/intake/contracts/SRC-011.json",
+      "role": "contract",
+      "action": "write",
+      "before_hash": "834b67c9e6c0c54d",
+      "after_hash": "7e67c9d45814546a",
+      "applied": true
+    },
+    {
+      "path": ".saipen/intake/contracts/SRC-011.r001.json",
+      "role": "contract_revision",
+      "action": "write",
+      "before_hash": "",
+      "after_hash": "7e67c9d45814546a",
+      "applied": true
+    },
+    {
+      "path": ".saipen/intake/coverage/SRC-011.json",
+      "role": "coverage",
+      "action": "write",
+      "before_hash": "05f91c8e61028a81",
+      "after_hash": "18bec12a6ee2066b",
+      "applied": true
+    }
+  ]
+}
