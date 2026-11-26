@@ -293,8 +293,19 @@ public sealed class SettingsStore
     };
 
     private readonly object _lock = new();
+    private readonly bool _readOnly;
 
-    public SettingsStore(string path) => FilePath = path;
+    public SettingsStore(string path) : this(path, readOnly: false) { }
+
+    /// <param name="readOnly">
+    /// True for a portable folder that cannot be written. The document is still read, but every
+    /// save is refused with an explicit status instead of relying on an I/O failure.
+    /// </param>
+    public SettingsStore(string path, bool readOnly)
+    {
+        FilePath = path;
+        _readOnly = readOnly;
+    }
 
     public string FilePath { get; }
     public string? LastSaveError { get; private set; }
@@ -614,6 +625,12 @@ public sealed class SettingsStore
     {
         lock (_lock)
         {
+            if (_readOnly)
+            {
+                LastSaveError = "The portable folder is read-only; settings were loaded but cannot be saved. Move FastVRecorder to a writable folder.";
+                return false;
+            }
+
             if (!CanSave)
             {
                 LastSaveError = string.IsNullOrWhiteSpace(LoadDetail)

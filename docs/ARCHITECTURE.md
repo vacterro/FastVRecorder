@@ -54,10 +54,19 @@ STOP:
 4. `WavVerifier` re-parses the file and checks format, declared data size, and physical length.
 5. The `.part` is moved to the final name without overwriting anything; if the name was taken in
    the meantime, the next free suffixed name is used.
-6. Recovery metadata and the journal entry are removed; a History entry is added.
-7. For MP3: transition to `Finalizing`, encode each WAV segment with Media Foundation, verify the
+6. Before the rename the journal receipt records the exact reserved final path (`committing`);
+   after the rename it records `published` with the duration and size. The finalization is not a
+   successful transaction until the History write that names that file returns true.
+7. A WAV segment retires its receipt only after that History write succeeded. An MP3 segment keeps
+   the receipt (published, intermediate WAV indexed) until the MP3 is encoded, indexed and the
+   receipt updated to the MP3. A journal write failure is reported and never treated as a durable
+   receipt; the audio file itself is never deleted because a metadata operation failed.
+8. On the next launch, `published`/`committing` receipts are reconciled first: a verified committed
+   WAV (or its verified MP3 sibling) is indexed exactly once and only then retired. If the part
+   still exists, the normal recovery scan finalizes it instead.
+9. For MP3: transition to `Finalizing`, encode each WAV segment with Media Foundation, verify the
    output, delete the intermediate WAV on success (keep it and report on failure).
-8. Transition to `Idle`; raise `Completed` (the app plays `done.wav` only if no failure occurred).
+10. Transition to `Idle`; raise `Completed` (the app plays `done.wav` only if no failure occurred).
 
 On a recoverable failure the engine tries to finalize what exists, reports the error, transitions
 `Error → Idle`, and keeps the app ready for the next attempt. A failed finalization keeps the
@@ -128,17 +137,25 @@ At the next start the engine enters `Recovering` and `RecoveryService` scans:
    config/themes/media trees).
 
 For each part it first proves ownership: an exclusive `FileShare.None` open detects a writer
-(including a paused, buffered or storage-stalled one in another process/session) and a
-`.fastvrecorder-recovery.lock` lease serializes coordinators per destination folder. Only then
-does it parse the WAV header, compute the physically present whole frames, copy them through an
+(including a paused, buffered or storage-stalled one in another process/session) and a stable
+`.fastvrecorder-recovery.lock` lease serializes coordinators per destination folder. The lease file
+is never deleted and a pre-existing file with that name keeps its bytes and attributes. Only then
+does it keep a read guard handle (`FileShare.Read`, denying writers/deleters) open for the whole
+operation, parse the WAV header, compute the physically present whole frames, copy them through an
 owned `*.tmp-*` file into a new `<name>_RECOVERED.wav`, verify the new header and read frames back
 with `WaveFileReader`, then write a `.recovered` marker, update the recovery JSON, add a History
 entry marked **Recovered** and remove the journal entry. The `.part` and every metadata-referenced
-file are preserved. A crash between publishing the recovered file and committing History/marker is
-repaired by adopting any verified `_RECOVERED*.wav` sibling with the same PCM SHA-256; a transient
-I/O or History failure keeps the journal entry for a later retry, and the recovered WAV is kept.
-If the folder lease or ownership proof cannot be acquired, the scan is skipped and reported rather
-than run unprotected.
+file are preserved. If the source length or last-write time changes while the guard is held, the
+temporary/created output is discarded and no permanent receipt is written. A crash between
+publishing the recovered file and committing History/marker is repaired by adopting any verified
+`_RECOVERED*.wav` sibling with the same PCM SHA-256; a transient I/O or History failure keeps the
+journal entry for a later retry, and the recovered WAV is kept. If the folder lease or ownership
+proof cannot be acquired, the scan is skipped and reported rather than run unprotected.
+
+The configured recording root is scanned only when it is a real directory; nested reparse points
+are never followed. Journal paths outside the configured roots (moved/external storage) are used
+only when their directory chain contains no junction/symlink. A scan stops after 2000 folders or
+10000 candidates and the remainder is retried on the next launch.
 
 If a part has no metadata, the header inside the part is enough. If the header is unusable or has
 no complete frames, the part is left alone and a `.unrecoverable.json` receipt is written. The
@@ -186,14 +203,31 @@ volume/interval/threshold, rejects unknown formats/themes/languages, removes dup
 hotkeys, and fills every missing hotkey action with its default.
 
 `HistoryStore` is a small JSON list (max 5000, pinned entries kept) with serialized atomic writes.
-Paths are absolute in the history index; missing files are detected on refresh and shown as
-**Missing**. Recovery and engine notes drive the Recovered/Incomplete labels. `TryAdd`/`TrySave`
-report persistence; recovery keeps its journal entry and retries indexing when the write fails.
+Load reports an explicit mechanical state (missing, readable, recovered-from-backup, unreadable
+primary, damaged primary/backup) and keeps the primary and its backup untouched when either cannot
+be read. The store remembers the primary's SHA-256; before every write it re-reads the document.
+A newer valid document written by another process is merged path-by-path (untouched entries keep
+the newer on-disk notes/pins, local adds/updates/removes are reapplied), while an unreadable or
+malformed newer document refuses the stale write. A damaged primary is preserved as
+`history.json.corrupt` and is never rotated into a valid `.bak`. Access restored during the same
+process lifetime re-reads and merges instead of staying read-only forever. A save with no changes
+never creates or rewrites an empty index. `Snapshot`/`Latest` return detached copies so callers
+cannot mutate the locked index. Paths are absolute in the history index; missing files are detected
+on refresh and shown as **Missing**. Recovery and engine notes drive the Recovered/Incomplete
+labels. `TryAdd`/`TrySave` report persistence; recovery keeps its journal entry and retries
+indexing when the write fails.
 
 Single instance: a `Local\` mutex stops a second process in the same Windows session, and a
-`FileShare.None` lease on `config/.fastvrecorder-instance.lock` stops a second Windows session
-from sharing the same portable root (the `Local\` namespace alone does not). Both are advisory;
-a stale lease file from a crash is reused, and a pre-existing file with that name is preserved.
+`FileShare.None` lease on the stable `config/.fastvrecorder-instance.lock` stops a second Windows
+session from sharing the same portable root (the `Local\` namespace alone does not). Ownership is
+proven atomically (`CreateNew`) or taken by an exclusive open of an existing file; the file is
+never deleted during ordinary release, a stale file from a crash is reused, and a pre-existing
+file keeps its bytes and attributes. If a writable portable root exists but the lease cannot be
+acquired for any reason other than a live owner, startup is refused with a clear error instead of
+composing an unprotected writer. When the portable folder is read-only, no lease can exist; the
+documented limited mode then keeps settings, History, counters and the journal in memory and never
+writes any of them. The fixed mutex/lease identity intentionally keeps the product single-instance
+across independently configured copies.
 
 ## Hotkeys
 
@@ -237,8 +271,10 @@ packs are machine-translated from English and documented as such.
 `PortableRoot` is built from `Environment.ProcessPath`, never from the current directory. Settings,
 history, counters, journal, logs, themes, media, and the default recording folder all resolve
 under that root. Stored folder values inside the root are relative; external folders remain
-absolute. The config folder is probed for writability at startup; a read-only folder produces a
-visible warning and a failed save, never a hidden AppData fallback.
+absolute. The config folder is probed for writability at startup. A writable root requires the
+exclusive instance lease; an unwritable root enters the non-mutating limited mode (settings,
+History, counters and journal in memory only) with a visible banner. There is never a hidden
+AppData fallback.
 
 ## Testing
 

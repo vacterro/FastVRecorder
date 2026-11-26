@@ -16,10 +16,24 @@ public interface ICounterStore
 public sealed class JsonCounterStore : ICounterStore
 {
     private readonly string _path;
+    private readonly bool _readOnly;
     private readonly object _lock = new();
     private Dictionary<string, int>? _values;
 
-    public JsonCounterStore(string path) => _path = path;
+    public JsonCounterStore(string path) : this(path, readOnly: false) { }
+
+    /// <param name="readOnly">
+    /// True when the portable folder cannot be written: allocation still advances in memory
+    /// (names stay unique in this session) but no document is created or replaced.
+    /// </param>
+    public JsonCounterStore(string path, bool readOnly)
+    {
+        _path = path;
+        _readOnly = readOnly;
+    }
+
+    /// <summary>Last write failure, if the counter document could not be persisted.</summary>
+    public string? LastError { get; private set; }
 
     public int Next(string key)
     {
@@ -29,7 +43,22 @@ public sealed class JsonCounterStore : ICounterStore
             var next = values.TryGetValue(key, out var v) ? Math.Max(1, v) : 1;
             values[key] = next + 1;
             Prune(values);
-            AtomicFile.WriteAllText(_path, JsonSerializer.Serialize(values, new JsonSerializerOptions { WriteIndented = true }));
+            if (_readOnly)
+            {
+                LastError = "The portable folder is read-only; counters are kept in memory.";
+                return next;
+            }
+
+            try
+            {
+                AtomicFile.WriteAllText(_path, JsonSerializer.Serialize(values, new JsonSerializerOptions { WriteIndented = true }));
+                LastError = null;
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                LastError = ex.Message;
+            }
+
             return next;
         }
     }

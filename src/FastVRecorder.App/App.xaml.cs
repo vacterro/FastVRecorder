@@ -28,7 +28,7 @@ public partial class App : Application
 
     private Mutex? _mutex;
     private PortableInstanceLease? _instanceLease;
-    private string? _instanceLeaseError;
+    private string? _readOnlyError;
     private PortableRoot? _paths;
     private FileLog? _log;
     private SettingsStore? _store;
@@ -65,7 +65,8 @@ public partial class App : Application
         try
         {
             _paths = PortableRoot.FromExecutable();
-            if (_paths.CanWriteConfig(out _))
+            var configWritable = _paths.CanWriteConfig(out var writeError);
+            if (configWritable)
             {
                 _instanceLease = PortableInstanceLease.TryAcquire(
                     _paths.ConfigDir,
@@ -80,11 +81,23 @@ public partial class App : Application
 
                 if (leaseState == PortableInstanceLeaseState.Unavailable)
                 {
-                    _instanceLeaseError = leaseError;
+                    // Shared mutable state cannot be protected. Composing anyway would let a
+                    // second Windows session write History, settings, counters and the journal
+                    // over this installation. Refuse instead of silently weakening exclusion.
+                    ShowStartupRefused(leaseError);
+                    Shutdown();
+                    return;
                 }
             }
+            else
+            {
+                // The documented product contract keeps a read-only portable folder usable, but
+                // only as a genuinely non-mutating mode: no lease can exist without a writable
+                // config folder, so settings, History, counters and the journal stay in memory.
+                _readOnlyError = writeError;
+            }
 
-            Compose(e.Args);
+            Compose(e.Args, persistenceEnabled: configWritable);
         }
         catch (Exception ex)
         {
@@ -92,6 +105,20 @@ public partial class App : Application
             MessageBox.Show("FastVRecorder could not start: " + ex.Message, "FastVRecorder", MessageBoxButton.OK, MessageBoxImage.Error);
             Shutdown();
         }
+    }
+
+    private void ShowStartupRefused(string? leaseError)
+    {
+        var russian = CultureInfo.CurrentUICulture.TwoLetterISOLanguageName == "ru";
+        var detail = string.IsNullOrWhiteSpace(leaseError) ? "" : Environment.NewLine + leaseError;
+        MessageBox.Show(
+            (russian
+                ? "FastVRecorder не может запуститься: не удалось получить монопольный доступ к переносимой папке. Закройте другие копии и повторите попытку."
+                : "FastVRecorder cannot start: exclusive ownership of the portable folder could not be established. Close other copies or move it to a writable local folder.")
+            + detail,
+            "FastVRecorder",
+            MessageBoxButton.OK,
+            MessageBoxImage.Error);
     }
 
     private void ShowAlreadyRunning()
@@ -104,15 +131,15 @@ public partial class App : Application
             MessageBoxImage.Information);
     }
 
-    private void Compose(string[] args)
+    private void Compose(string[] args, bool persistenceEnabled)
     {
         var startupWatch = System.Diagnostics.Stopwatch.StartNew();
         _log = new FileLog(_paths!.LogPath);
-        if (_instanceLease is null && !string.IsNullOrWhiteSpace(_instanceLeaseError))
+        if (!persistenceEnabled)
         {
-            _log.Warn("Cross-session instance lease is unavailable; two Windows sessions could share this portable folder: " + _instanceLeaseError);
+            _log.Warn("The portable folder is read-only; running in limited mode. Settings, History, counters and the recovery journal stay in memory: " + _readOnlyError);
         }
-        _store = new SettingsStore(_paths.SettingsPath);
+        _store = new SettingsStore(_paths.SettingsPath, readOnly: !persistenceEnabled);
         _settings = _store.Load();
         _log.Info($"FastVRecorder starting from {_paths.Root} (settings: {_store.LoadStatus})");
         _log.Enabled = _settings.Advanced.DiagnosticsLog;
@@ -131,12 +158,12 @@ public partial class App : Application
         theme.Apply(_settings.Appearance.Theme);
         var themeMs = startupWatch.ElapsedMilliseconds;
 
-        _history = new HistoryStore(_paths.HistoryPath);
+        _history = new HistoryStore(_paths.HistoryPath, readOnly: !persistenceEnabled);
         _history.Load();
 
-        var counters = new JsonCounterStore(_paths.CountersPath);
+        var counters = new JsonCounterStore(_paths.CountersPath, readOnly: !persistenceEnabled);
         var namer = new FileNamer(counters);
-        _journal = new RecordingJournal(_paths.JournalPath);
+        _journal = new RecordingJournal(_paths.JournalPath, readOnly: !persistenceEnabled);
         _devices = new AudioDeviceService(_log);
         _engine = new RecordingEngine(_paths, new WasapiCaptureFactory(_devices, _log), namer, _history, _journal, _log, () => _settings);
         _cues = new CuePlayer(_paths.MediaDir, _log, _devices);

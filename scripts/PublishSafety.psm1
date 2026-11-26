@@ -293,17 +293,29 @@ function Read-PublishManifest {
     A present but unreadable, malformed or contract-violating manifest is an ERROR: a
     damaged manifest must never be silently interpreted as "no ownership information"
     or as permission for legacy destructive behavior.
+
+    When -Text is supplied the caller has already read the manifest bytes; that immutable
+    text is parsed instead of re-reading the path, so one generation governs a package.
     #>
-    param([Parameter(Mandatory = $true)][string]$Target)
+    param(
+        [Parameter(Mandatory = $true)][string]$Target,
+        [string]$Text = $null)
     $path = Join-Path $Target 'publish-manifest.json'
-    if (-not (Test-Path -LiteralPath $path -PathType Leaf)) { return $null }
-    if (Test-ReparsePoint $path) {
-        throw "publish-manifest.json is a reparse point; refusing to trust it."
+    if ([string]::IsNullOrEmpty($Text)) {
+        if (-not (Test-Path -LiteralPath $path -PathType Leaf)) { return $null }
+        if (Test-ReparsePoint $path) {
+            throw "publish-manifest.json is a reparse point; refusing to trust it."
+        }
+        try {
+            $Text = Get-Content -LiteralPath $path -Raw -Encoding UTF8
+        }
+        catch {
+            throw "publish-manifest.json is damaged and cannot be trusted: $($_.Exception.Message)"
+        }
     }
     try {
-        $text = Get-Content -LiteralPath $path -Raw -Encoding UTF8
-        if ([string]::IsNullOrWhiteSpace($text)) { throw 'the file is empty' }
-        $document = $text | ConvertFrom-Json -ErrorAction Stop
+        if ([string]::IsNullOrWhiteSpace($Text)) { throw 'the file is empty' }
+        $document = $Text | ConvertFrom-Json -ErrorAction Stop
     }
     catch {
         throw "publish-manifest.json is damaged and cannot be trusted: $($_.Exception.Message)"
@@ -1127,6 +1139,7 @@ Export-ModuleMember -Function @(
     'Get-FileSha256',
     'Read-PublishManifest',
     'Write-PublishManifest',
+    'Write-DurableText',
     'Install-PortablePackage',
     'Repair-InterruptedPublish',
     'Set-PublishFaultHook',

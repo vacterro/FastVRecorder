@@ -15,6 +15,7 @@
 bin/
 obj/
 dist/
+dist-next/
 release/
 TestResults/
 *.user

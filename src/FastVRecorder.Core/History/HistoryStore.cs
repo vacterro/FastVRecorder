@@ -1,3 +1,5 @@
+using System.Security.Cryptography;
+using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using FastVRecorder.Core.Files;
@@ -6,7 +8,9 @@ namespace FastVRecorder.Core.History;
 
 public sealed class HistoryEntry
 {
-    public required string Path { get; set; }
+    // Not `required`: a syntactically valid array may hold one damaged object, and that object
+    // must be dropped without discarding the rest of the user's history document.
+    public string Path { get; set; } = "";
     public DateTime CreatedLocal { get; set; }
     public double DurationSeconds { get; set; }
     public long SizeBytes { get; set; }
@@ -17,20 +21,115 @@ public sealed class HistoryEntry
 
     [JsonIgnore] public bool Missing { get; set; }
     [JsonIgnore] public string Name => System.IO.Path.GetFileName(Path);
+
+    public HistoryEntry Clone() => new()
+    {
+        Path = Path,
+        CreatedLocal = CreatedLocal,
+        DurationSeconds = DurationSeconds,
+        SizeBytes = SizeBytes,
+        Format = Format,
+        Recovered = Recovered,
+        Pinned = Pinned,
+        Note = Note,
+        Missing = Missing,
+    };
 }
 
-/// <summary>Persistent, small JSON history index (config/history.json). Thread-safe.</summary>
+/// <summary>Mechanical read state of one history document.</summary>
+public enum HistoryFileState
+{
+    Missing,
+    Readable,
+    AccessDenied,
+    SharingViolation,
+    IoError,
+}
+
+public enum HistoryLoadState
+{
+    /// <summary>No primary and no backup existed; the index starts empty and may be created.</summary>
+    Missing,
+
+    /// <summary>The primary document was read and parsed.</summary>
+    Readable,
+
+    /// <summary>The primary was missing/damaged and a valid backup supplied the entries.</summary>
+    RecoveredFromBackup,
+
+    /// <summary>The primary exists but could not be read; the in-memory list may come from the backup.</summary>
+    UnreadablePrimary,
+
+    /// <summary>The primary is readable but malformed; it was preserved and no backup was rotated over.</summary>
+    DamagedPrimary,
+
+    /// <summary>The primary is damaged and the backup cannot be read either; nothing may be written.</summary>
+    DamagedPrimaryBackupUnreadable,
+
+    /// <summary>A backup exists but is itself malformed; the index starts empty.</summary>
+    DamagedBackup,
+}
+
+public enum HistorySaveState
+{
+    Clean,
+    MergedExternalChanges,
+    RefusedUnreadable,
+    RefusedMalformed,
+    RefusedReadOnly,
+    IoError,
+}
+
+/// <summary>
+/// Persistent, small JSON history index (config/history.json). Thread-safe.
+///
+/// A load never collapses an unreadable primary into "no entries": the mechanical state is kept,
+/// writes are refused until access is restored, and a valid backup is never rotated behind a
+/// malformed primary. Every write re-reads the document and compares its SHA-256 with the bytes
+/// this store last read or wrote; a newer valid document is merged path-by-path (disk wins for
+/// untouched entries), and an unreadable or malformed newer document refuses the stale write.
+/// </summary>
 public sealed class HistoryStore
 {
     public const int MaxEntries = 5000;
     private static readonly JsonSerializerOptions Json = new() { WriteIndented = true };
     private readonly string _path;
+    private readonly bool _readOnly;
     private readonly object _lock = new();
     private List<HistoryEntry> _entries = new();
+    private readonly HashSet<string> _dirty = new(StringComparer.OrdinalIgnoreCase);
+    private readonly HashSet<string> _removed = new(StringComparer.OrdinalIgnoreCase);
+    private string? _lastDiskTextHash;
+    private bool _primaryWasMissingAtLoad;
+    private bool _suppressBackupOnce;
 
-    public HistoryStore(string path) => _path = path;
+    public HistoryStore(string path) : this(path, readOnly: false) { }
+
+    public HistoryStore(string path, bool readOnly)
+    {
+        _path = path;
+        _readOnly = readOnly;
+    }
+
+    public string FilePath => _path;
 
     public string? LastSaveError { get; private set; }
+
+    public HistoryLoadState LoadState { get; private set; } = HistoryLoadState.Missing;
+
+    public HistoryFileState PrimaryState { get; private set; } = HistoryFileState.Missing;
+
+    public HistoryFileState BackupState { get; private set; } = HistoryFileState.Missing;
+
+    public string? LoadDetail { get; private set; }
+
+    /// <summary>False when the primary exists but could not be read/damaged beyond safe replacement.</summary>
+    public bool CanSave { get; private set; } = true;
+
+    public HistorySaveState LastSaveState { get; private set; } = HistorySaveState.Clean;
+
+    /// <summary>True when the last save merged entries written by another process instead of overwriting them.</summary>
+    public bool LastSaveMergedExternalChanges { get; private set; }
 
     /// <summary>Test seam: exercise the retention path without writing thousands of entries.</summary>
     internal int MaxEntriesLimit { get; set; } = MaxEntries;
@@ -39,29 +138,128 @@ public sealed class HistoryStore
 
     public void Load()
     {
-        List<HistoryEntry>? loaded = null;
-        foreach (var candidate in new[] { _path, _path + ".bak" })
+        lock (_lock)
         {
-            var text = AtomicFile.TryReadAllText(candidate);
-            if (text is null) continue;
-            try
+            var backupPath = _path + ".bak";
+            var primary = TryReadState(_path);
+            var backup = TryReadState(backupPath);
+            PrimaryState = primary.State;
+            BackupState = backup.State;
+            _primaryWasMissingAtLoad = primary.State == HistoryFileState.Missing;
+            _suppressBackupOnce = false;
+            _lastDiskTextHash = null;
+            _dirty.Clear();
+            _removed.Clear();
+            LastSaveMergedExternalChanges = false;
+            LastSaveState = HistorySaveState.Clean;
+            LastSaveError = null;
+            LoadDetail = null;
+            CanSave = true;
+
+            if (primary.State == HistoryFileState.Readable && primary.Text is not null)
             {
-                loaded = JsonSerializer.Deserialize<List<HistoryEntry>>(text, Json);
-                if (loaded is not null) break;
+                _lastDiskTextHash = HashText(primary.Text);
+                if (TryParse(primary.Text) is { } parsed)
+                {
+                    _entries = parsed;
+                    LoadState = HistoryLoadState.Readable;
+                    return;
+                }
+
+                // Readable but malformed. Preserve the bytes before any later write may replace
+                // them, and never rotate this document into the valid-backup slot.
+                PreserveCorrupt();
+                _suppressBackupOnce = true;
+                if (backup.State == HistoryFileState.Readable && backup.Text is not null &&
+                    TryParse(backup.Text) is { } fromBackup)
+                {
+                    _entries = fromBackup;
+                    LoadState = HistoryLoadState.RecoveredFromBackup;
+                    LoadDetail = "history.json is damaged; the previous valid index was restored from history.json.bak.";
+                    return;
+                }
+
+                if (backup.State is HistoryFileState.AccessDenied or HistoryFileState.SharingViolation or HistoryFileState.IoError)
+                {
+                    _entries = new List<HistoryEntry>();
+                    LoadState = HistoryLoadState.DamagedPrimaryBackupUnreadable;
+                    CanSave = false;
+                    LoadDetail = "history.json is damaged AND its backup cannot be read; nothing will be overwritten until the backup is accessible.";
+                    return;
+                }
+
+                _entries = new List<HistoryEntry>();
+                LoadState = HistoryLoadState.DamagedPrimary;
+                LoadDetail = "history.json is damaged; the damaged file was kept as history.json.corrupt and the index starts empty.";
+                return;
             }
-            catch (JsonException) { /* try backup */ }
+
+            if (primary.State == HistoryFileState.Missing)
+            {
+                if (backup.State == HistoryFileState.Readable && backup.Text is not null)
+                {
+                    if (TryParse(backup.Text) is { } fromBackup)
+                    {
+                        _entries = fromBackup;
+                        LoadState = HistoryLoadState.RecoveredFromBackup;
+                        LoadDetail = "history.json was missing; the previous valid index was restored from history.json.bak.";
+                        return;
+                    }
+
+                    _entries = new List<HistoryEntry>();
+                    LoadState = HistoryLoadState.DamagedBackup;
+                    LoadDetail = "history.json is missing and its backup is damaged; the index starts empty.";
+                    return;
+                }
+
+                _entries = new List<HistoryEntry>();
+                LoadState = HistoryLoadState.Missing;
+                return;
+            }
+
+            // The primary exists but was not read (locked, denied, I/O error). This is never
+            // corruption: use a readable backup in memory but refuse every write until access is
+            // restored so the newer primary can be adopted instead of overwritten.
+            CanSave = false;
+            LoadState = HistoryLoadState.UnreadablePrimary;
+            LoadDetail = DescribeUnreadablePrimary(primary.State);
+            _entries = backup.State == HistoryFileState.Readable && backup.Text is not null &&
+                       TryParse(backup.Text) is { } backupEntries
+                ? backupEntries
+                : new List<HistoryEntry>();
         }
-        lock (_lock) _entries = loaded?.Where(e => !string.IsNullOrWhiteSpace(e.Path)).ToList() ?? new();
     }
 
+    /// <summary>
+    /// Retries a load that failed only because the primary could not be read. Returns true when a
+    /// writable document is now loaded.
+    /// </summary>
+    public bool TryReloadAfterAccessRestored()
+    {
+        lock (_lock)
+        {
+            if (CanSave) return true;
+            Load();
+            return CanSave;
+        }
+    }
+
+    /// <summary>Copies so callers cannot mutate the live index outside the store lock.</summary>
     public IReadOnlyList<HistoryEntry> Snapshot()
     {
-        lock (_lock) return _entries.OrderByDescending(e => e.Pinned).ThenByDescending(e => e.CreatedLocal).ToList();
+        lock (_lock)
+        {
+            return _entries
+                .OrderByDescending(e => e.Pinned)
+                .ThenByDescending(e => e.CreatedLocal)
+                .Select(e => e.Clone())
+                .ToList();
+        }
     }
 
     public HistoryEntry? Latest()
     {
-        lock (_lock) return _entries.OrderByDescending(e => e.CreatedLocal).FirstOrDefault();
+        lock (_lock) return _entries.OrderByDescending(e => e.CreatedLocal).FirstOrDefault()?.Clone();
     }
 
     /// <summary>
@@ -71,7 +269,7 @@ public sealed class HistoryStore
     public HistoryEntry? LatestExisting()
     {
         List<HistoryEntry> copy;
-        lock (_lock) copy = _entries.ToList();
+        lock (_lock) copy = _entries.Select(e => e.Clone()).ToList();
         return copy
             .Where(e =>
             {
@@ -95,24 +293,33 @@ public sealed class HistoryStore
     /// </summary>
     public bool TryAdd(HistoryEntry entry)
     {
+        ArgumentNullException.ThrowIfNull(entry);
         bool saved;
         lock (_lock)
         {
-            _entries.RemoveAll(e => string.Equals(e.Path, entry.Path, StringComparison.OrdinalIgnoreCase));
-            _entries.Add(entry);
+            var stored = entry.Clone();
+            _entries.RemoveAll(e => string.Equals(e.Path, stored.Path, StringComparison.OrdinalIgnoreCase));
+            _entries.Add(stored);
+            _dirty.Add(stored.Path);
+            _removed.Remove(stored.Path);
             if (_entries.Count > MaxEntriesLimit)
             {
                 // Trim the index only (never touches files); pinned entries are kept, and the
                 // entry this call is adding is never the one evicted (otherwise the caller would
                 // be told "indexed" after a save that omitted it).
-                var removable = _entries.Where(e => !ReferenceEquals(e, entry) && !e.Pinned)
+                var removable = _entries.Where(e => !ReferenceEquals(e, stored) && !e.Pinned)
                     .OrderBy(e => e.CreatedLocal)
                     .Take(_entries.Count - MaxEntriesLimit)
                     .ToList();
-                foreach (var r in removable) _entries.Remove(r);
+                foreach (var r in removable)
+                {
+                    _entries.Remove(r);
+                    _dirty.Add(r.Path);
+                    _removed.Add(r.Path);
+                }
             }
 
-            saved = SaveLocked();
+            saved = SaveLocked(forceWrite: true);
         }
 
         Changed?.Invoke(this, EventArgs.Empty);
@@ -123,36 +330,55 @@ public sealed class HistoryStore
     public int AddRange(IEnumerable<HistoryEntry> entries)
     {
         var added = 0;
-        var addedEntries = new List<HistoryEntry>();
+        var addedPaths = new List<string>();
         lock (_lock)
         {
             foreach (var entry in entries)
             {
-                if (string.IsNullOrWhiteSpace(entry.Path)) continue;
+                if (entry is null || string.IsNullOrWhiteSpace(entry.Path)) continue;
                 if (_entries.Any(e => string.Equals(e.Path, entry.Path, StringComparison.OrdinalIgnoreCase))) continue;
-                _entries.Add(entry);
-                addedEntries.Add(entry);
+                var stored = entry.Clone();
+                _entries.Add(stored);
+                _dirty.Add(stored.Path);
+                _removed.Remove(stored.Path);
+                addedPaths.Add(stored.Path);
                 added++;
             }
 
             if (_entries.Count > MaxEntriesLimit)
             {
-                var removable = _entries.Where(e => !addedEntries.Contains(e) && !e.Pinned)
+                var removable = _entries.Where(e => !addedPaths.Contains(e.Path, StringComparer.OrdinalIgnoreCase) && !e.Pinned)
                     .OrderBy(e => e.CreatedLocal)
                     .Take(_entries.Count - MaxEntriesLimit)
                     .ToList();
-                foreach (var r in removable) _entries.Remove(r);
+                foreach (var r in removable)
+                {
+                    _entries.Remove(r);
+                    _dirty.Add(r.Path);
+                    _removed.Add(r.Path);
+                }
             }
+
+            if (added > 0) SaveLocked(forceWrite: true);
         }
 
-        if (added > 0) Save();
+        if (added > 0) Changed?.Invoke(this, EventArgs.Empty);
         return added;
     }
 
     public void Remove(string path)
     {
-        lock (_lock) _entries.RemoveAll(e => string.Equals(e.Path, path, StringComparison.OrdinalIgnoreCase));
-        Save();
+        lock (_lock)
+        {
+            if (_entries.RemoveAll(e => string.Equals(e.Path, path, StringComparison.OrdinalIgnoreCase)) > 0)
+            {
+                _dirty.Add(path);
+                _removed.Add(path);
+                SaveLocked(forceWrite: true);
+            }
+        }
+
+        Changed?.Invoke(this, EventArgs.Empty);
     }
 
     public void Update(string path, Action<HistoryEntry> mutate)
@@ -162,8 +388,11 @@ public sealed class HistoryStore
             var e = _entries.FirstOrDefault(x => string.Equals(x.Path, path, StringComparison.OrdinalIgnoreCase));
             if (e is null) return;
             mutate(e);
+            _dirty.Add(e.Path);
+            SaveLocked(forceWrite: true);
         }
-        Save();
+
+        Changed?.Invoke(this, EventArgs.Empty);
     }
 
     /// <summary>Marks missing files (does not delete entries). Safe to call off the UI thread.</summary>
@@ -179,10 +408,18 @@ public sealed class HistoryStore
                 try
                 {
                     var fi = new FileInfo(e.Path);
-                    e.Missing = !fi.Exists;
-                    if (fi.Exists) e.SizeBytes = fi.Length;
+                    var missing = !fi.Exists;
+                    if (missing != e.Missing) e.Missing = missing;
+                    if (fi.Exists && e.SizeBytes != fi.Length)
+                    {
+                        e.SizeBytes = fi.Length;
+                        _dirty.Add(e.Path);
+                    }
                 }
-                catch { e.Missing = true; }
+                catch
+                {
+                    e.Missing = true;
+                }
             }
         }
         Changed?.Invoke(this, EventArgs.Empty);
@@ -190,12 +427,13 @@ public sealed class HistoryStore
 
     public void Save()
     {
+        bool saved;
         lock (_lock)
         {
-            SaveLocked();
+            saved = SaveLocked(forceWrite: false);
         }
 
-        Changed?.Invoke(this, EventArgs.Empty);
+        if (saved) Changed?.Invoke(this, EventArgs.Empty);
     }
 
     /// <summary>Writes the current index and reports whether it reached the disk.</summary>
@@ -204,7 +442,7 @@ public sealed class HistoryStore
         bool ok;
         lock (_lock)
         {
-            ok = SaveLocked();
+            ok = SaveLocked(forceWrite: true);
         }
 
         Changed?.Invoke(this, EventArgs.Empty);
@@ -212,21 +450,250 @@ public sealed class HistoryStore
     }
 
     /// <summary>Caller holds <see cref="_lock"/>. Returns false when the document did not reach disk.</summary>
-    private bool SaveLocked()
+    private bool SaveLocked(bool forceWrite)
     {
-        // Serialize and write while holding the same lock so a slower older snapshot can
-        // never overwrite a newer one.
+        LastSaveMergedExternalChanges = false;
+        if (_readOnly)
+        {
+            LastSaveState = HistorySaveState.RefusedReadOnly;
+            LastSaveError = "The portable folder is read-only; history is kept in memory and is not saved.";
+            return false;
+        }
+
+        if (!CanSave)
+        {
+            // Access may have been restored inside this process lifetime. Re-read the primary
+            // now; if it became a valid newer document, merge local edits on top instead of
+            // refusing forever. A still-unreadable or damaged primary keeps the refusal.
+            if (LoadState == HistoryLoadState.UnreadablePrimary)
+            {
+                var retry = TryReadState(_path);
+                if (retry.State == HistoryFileState.Readable && retry.Text is not null)
+                {
+                    if (!TryMergeExternalLocked(retry.Text)) return false;
+                    CanSave = true;
+                    LoadState = HistoryLoadState.Readable;
+                    LoadDetail = null;
+                    PrimaryState = HistoryFileState.Readable;
+                }
+                else
+                {
+                    LastSaveState = HistorySaveState.RefusedUnreadable;
+                    LastSaveError = string.IsNullOrWhiteSpace(LoadDetail)
+                        ? $"history.json was not read from {_path}; refusing to overwrite the existing file. Restart FastVRecorder after resolving the access problem."
+                        : LoadDetail;
+                    return false;
+                }
+            }
+            else
+            {
+                LastSaveState = HistorySaveState.RefusedUnreadable;
+                LastSaveError = string.IsNullOrWhiteSpace(LoadDetail)
+                    ? $"history.json was not read from {_path}; refusing to overwrite the existing file. Restart FastVRecorder after resolving the access problem."
+                    : LoadDetail;
+                return false;
+            }
+        }
+
+        // Nothing meaningful changed: never rewrite (or create) an empty index just because a
+        // save was requested. A caller that needs a durable write uses TrySave, which forces it.
+        if (!forceWrite && _dirty.Count == 0 && _removed.Count == 0)
+        {
+            return true;
+        }
+
+        var current = TryReadState(_path);
+        if (current.State == HistoryFileState.Readable && current.Text is not null)
+        {
+            var currentHash = HashText(current.Text);
+            if (_lastDiskTextHash is null || !string.Equals(currentHash, _lastDiskTextHash, StringComparison.Ordinal))
+            {
+                // The document was created or replaced by another process after this store read
+                // it. A newer valid document is merged; anything unreadable or malformed refuses
+                // the stale write instead of destroying it.
+                if (!TryMergeExternalLocked(current.Text)) return false;
+            }
+        }
+        else if (current.State != HistoryFileState.Missing)
+        {
+            LastSaveState = HistorySaveState.RefusedUnreadable;
+            LastSaveError = $"history.json cannot be read right now ({current.State}); refusing to overwrite it. Resolve the access problem and retry.";
+            return false;
+        }
+
+        var keepBackup = !_suppressBackupOnce;
         try
         {
             var text = JsonSerializer.Serialize(_entries, Json);
-            AtomicFile.WriteAllText(_path, text);
+            AtomicFile.WriteAllText(_path, text, keepBackup);
+            _lastDiskTextHash = HashText(text);
+            _primaryWasMissingAtLoad = false;
+            _suppressBackupOnce = false;
+            _dirty.Clear();
+            _removed.Clear();
+            PrimaryState = HistoryFileState.Readable;
             LastSaveError = null;
+            if (LastSaveState != HistorySaveState.MergedExternalChanges) LastSaveState = HistorySaveState.Clean;
             return true;
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
+            LastSaveState = HistorySaveState.IoError;
             LastSaveError = ex.Message;
             return false;
         }
     }
+
+    /// <summary>
+    /// Reconciles a document another process wrote after this store loaded. Entries this store
+    /// touched (add/update/remove) are reapplied on top; every untouched entry keeps the newer
+    /// on-disk value so external notes and pins survive.
+    /// </summary>
+    private bool TryMergeExternalLocked(string text)
+    {
+        var disk = TryParse(text);
+        if (disk is null)
+        {
+            LastSaveState = HistorySaveState.RefusedMalformed;
+            LastSaveError = "history.json was changed by another process into a malformed document; refusing to overwrite it. Resolve the file and restart FastVRecorder.";
+            return false;
+        }
+
+        var memory = _entries.ToDictionary(e => e.Path, StringComparer.OrdinalIgnoreCase);
+        var merged = new List<HistoryEntry>();
+        var diskPaths = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var entry in disk)
+        {
+            diskPaths.Add(entry.Path);
+            if (_removed.Contains(entry.Path)) continue;
+            if (_dirty.Contains(entry.Path) && memory.TryGetValue(entry.Path, out var local))
+            {
+                merged.Add(local.Clone());
+            }
+            else
+            {
+                merged.Add(entry);
+            }
+        }
+
+        foreach (var entry in _entries)
+        {
+            if (diskPaths.Contains(entry.Path)) continue;
+            if (_dirty.Contains(entry.Path) && !_removed.Contains(entry.Path))
+            {
+                merged.Add(entry.Clone());
+            }
+        }
+
+        _entries = merged;
+        _lastDiskTextHash = HashText(text);
+        LastSaveMergedExternalChanges = true;
+        LastSaveState = HistorySaveState.MergedExternalChanges;
+        return true;
+    }
+
+    private static List<HistoryEntry>? TryParse(string text)
+    {
+        try
+        {
+            using var document = JsonDocument.Parse(text);
+            if (document.RootElement.ValueKind != JsonValueKind.Array) return null;
+
+            var result = new List<HistoryEntry>();
+            var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            foreach (var element in document.RootElement.EnumerateArray())
+            {
+                // A null, non-object or otherwise malformed element is dropped; the rest of the
+                // user's document stands instead of the whole index being declared corrupt.
+                if (element.ValueKind is JsonValueKind.Null or JsonValueKind.Undefined) continue;
+                HistoryEntry? entry;
+                try
+                {
+                    entry = element.Deserialize<HistoryEntry>(Json);
+                }
+                catch (Exception ex) when (ex is JsonException or NotSupportedException or InvalidOperationException)
+                {
+                    continue;
+                }
+
+                if (entry is null || string.IsNullOrWhiteSpace(entry.Path)) continue;
+                entry.Path = entry.Path.Trim();
+                if (!seen.Add(entry.Path)) continue;
+                if (entry.Format is null) entry.Format = "WAV";
+                result.Add(entry);
+            }
+
+            return result;
+        }
+        catch (JsonException)
+        {
+            return null;
+        }
+        catch (NotSupportedException)
+        {
+            return null;
+        }
+    }
+
+    private void PreserveCorrupt()
+    {
+        try
+        {
+            if (File.Exists(_path)) File.Copy(_path, _path + ".corrupt", overwrite: true);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
+    }
+
+    private static string DescribeUnreadablePrimary(HistoryFileState state) => state switch
+    {
+        HistoryFileState.AccessDenied =>
+            "history.json exists but access was denied. The index is read-only until access is restored.",
+        HistoryFileState.SharingViolation =>
+            "history.json is locked by another program. The index is read-only until the lock clears.",
+        _ =>
+            "history.json exists but could not be read. The index is read-only until the file is accessible.",
+    };
+
+    private sealed record FileReadResult(HistoryFileState State, string? Text);
+
+    private static FileReadResult TryReadState(string path)
+    {
+        for (var attempt = 0; attempt < 3; attempt++)
+        {
+            try
+            {
+                using var stream = new FileStream(
+                    path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete, 4096, FileOptions.SequentialScan);
+                using var reader = new StreamReader(stream, Encoding.UTF8, detectEncodingFromByteOrderMarks: true);
+                return new FileReadResult(HistoryFileState.Readable, reader.ReadToEnd());
+            }
+            catch (FileNotFoundException)
+            {
+                return new FileReadResult(HistoryFileState.Missing, null);
+            }
+            catch (DirectoryNotFoundException)
+            {
+                return new FileReadResult(HistoryFileState.Missing, null);
+            }
+            catch (UnauthorizedAccessException)
+            {
+                return new FileReadResult(HistoryFileState.AccessDenied, null);
+            }
+            catch (IOException ex)
+            {
+                var code = ex.HResult & 0xFFFF;
+                var sharing = code is 32 or 33;
+                if (!sharing || attempt == 2)
+                {
+                    return new FileReadResult(sharing ? HistoryFileState.SharingViolation : HistoryFileState.IoError, null);
+                }
+
+                Thread.Sleep(50);
+            }
+        }
+
+        return new FileReadResult(HistoryFileState.IoError, null);
+    }
+
+    private static string HashText(string text) => Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(text)));
 }

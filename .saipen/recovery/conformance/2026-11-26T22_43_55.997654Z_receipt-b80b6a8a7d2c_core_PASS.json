@@ -1,0 +1,30 @@
+{
+  "blocking_findings": {
+    "problem_count": 0,
+    "problems": [],
+    "ruleset_fingerprint": "d193e3bbf3d9069988ef06b263a3162b7394d87db0b1103dc05fb515961a8d69",
+    "ruleset_version": 2,
+    "status": "complete",
+    "warning_count": 3
+  },
+  "board_hash": "2ab203a9e42a31d2",
+  "canonical_next_command": null,
+  "content_hash": "bab9071a03cc7589",
+  "exit_code": 0,
+  "external_actions": [],
+  "gate": "core",
+  "install_fingerprint": "install-v1:f0fb709cfa6cfc5081b08d7108f21d4a284ca1a538d488037ab98566b9fe8c12",
+  "install_home": "C:\\Users\\vac34\\AppData\\Local\\saipen\\scheduled-source",
+  "kind": "conformance_receipt",
+  "log_hash": "dd7316c94e5a20d2",
+  "project_identity": "v:\\___vac\\__k\\__code\\_py\\_fastvrecorder",
+  "receipt_id": "receipt-b80b6a8a7d2c",
+  "remediation_commands": [],
+  "schema_version": 2,
+  "source_head": "3668c550b03c8fd8f70ec7e6e0451c42f2beef62",
+  "source_tree_fingerprint": "git-delta-v1:c66baf69a8306f3b95dfc7badb5f72b088f8de8408e933efadc4d149721a1195",
+  "state_hash": "cb581ad827c2beab",
+  "timestamp_utc": "2026-11-26T22:43:55.997654Z",
+  "validator_protocol_version": "1",
+  "verdict": "PASS"
+}

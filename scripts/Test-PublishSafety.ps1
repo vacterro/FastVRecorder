@@ -698,6 +698,128 @@ try {
     Assert-True (Test-Path -LiteralPath (Join-Path $stagingRoot 'publish-unmarked')) 'staging without a marker is never removed'
     Assert-True (Test-Path -LiteralPath $foreign) 'staging marker from another repository is never removed'
     Assert-True (Test-Path -LiteralPath $runtimeKeep) 'cleanup leaves runtime recordings untouched'
+
+    # ---- Package.ps1 transaction regressions -----------------------------------------
+    Add-Type -AssemblyName System.IO.Compression
+    Add-Type -AssemblyName System.IO.Compression.FileSystem
+    $packageScript = Join-Path $PSScriptRoot 'Package.ps1'
+    $repoVersion = (Get-Content -LiteralPath (Join-Path (Split-Path -Parent $PSScriptRoot) 'VERSION') -Raw).Trim()
+
+    function New-PackageFixture {
+        param([string]$Root, [System.Collections.IDictionary]$ExtraFiles = @{})
+        $source = Join-Path $Root 'source'
+        $release = Join-Path $Root 'release'
+        New-Item -ItemType Directory -Path $source -Force | Out-Null
+        New-Item -ItemType Directory -Path $release -Force | Out-Null
+        Write-TextFile (Join-Path $source 'FastVRecorder.exe') 'verified-executable-bytes'
+        Write-TextFile (Join-Path $source 'FastVRecorder.Core.dll') 'verified-core-bytes'
+        Write-TextFile (Join-Path $source 'naïve-Ω.txt') 'unicode-entry'
+        foreach ($key in $ExtraFiles.Keys) {
+            Write-TextFile (Join-Path $source $key) ([string]$ExtraFiles[$key])
+        }
+        $files = [ordered]@{}
+        foreach ($relative in @('FastVRecorder.exe', 'FastVRecorder.Core.dll', 'naïve-Ω.txt') + @($ExtraFiles.Keys)) {
+            $files[$relative] = Hash-Of (Join-Path $source $relative)
+        }
+        Write-Manifest -Target $source -Files $files
+        return @{ Source = $source; Release = $release; ExeHash = $files['FastVRecorder.exe'] }
+    }
+
+    function Get-ZipEntryHash {
+        param([string]$ZipPath, [string]$Name)
+        $archive = [IO.Compression.ZipFile]::OpenRead($ZipPath)
+        try {
+            $entry = $archive.GetEntry($Name)
+            if ($null -eq $entry) { return $null }
+            $stream = $entry.Open()
+            try {
+                $sha = [Security.Cryptography.SHA256]::Create()
+                try { return ([BitConverter]::ToString($sha.ComputeHash($stream))).Replace('-', '') }
+                finally { $sha.Dispose() }
+            }
+            finally { $stream.Dispose() }
+        }
+        finally { $archive.Dispose() }
+    }
+
+    $packageValid = New-PackageFixture -Root (Join-Path $sandbox 'package-valid')
+    & $packageScript -Source $packageValid.Source -ReleaseDir $packageValid.Release -Version $repoVersion | Out-Null
+    $packageZip = Join-Path $packageValid.Release "FastVRecorder-$repoVersion-win-x64.zip"
+    Assert-True (Test-Path -LiteralPath $packageZip) 'valid package produces a release archive'
+    $firstHash = Hash-Of $packageZip
+    & $packageScript -Source $packageValid.Source -ReleaseDir $packageValid.Release -Version $repoVersion | Out-Null
+    Assert-True ((Hash-Of $packageZip) -eq $firstHash) 'repeat packaging of the same generation is byte-identical'
+    Assert-True ($null -ne (Get-ZipEntryHash -ZipPath $packageZip -Name 'naïve-Ω.txt')) 'non-ASCII manifest entry is packaged'
+    $archivedExe = Get-ZipEntryHash -ZipPath $packageZip -Name 'FastVRecorder.exe'
+    Assert-True ($archivedExe -eq $packageValid.ExeHash) 'archived executable matches the manifest'
+    $ledger = Get-Content -LiteralPath (Join-Path $packageValid.Release 'SHA256SUMS.txt') -Raw
+    Assert-True ($ledger -match [regex]::Escape("$archivedExe  FastVRecorder.exe (inside $repoVersion archive)")) 'checksum ledger records the archived executable hash'
+
+    $packageCorrupt = New-PackageFixture -Root (Join-Path $sandbox 'package-corrupt')
+    $corruptHook = {
+        param($point, $detail)
+        if ($point -eq 'after-staging') {
+            Add-Content -LiteralPath (Join-Path $detail 'FastVRecorder.Core.dll') -Value 'CORRUPT'
+        }
+    }
+    Assert-Throws {
+        & $packageScript -Source $packageCorrupt.Source -ReleaseDir $packageCorrupt.Release -Version $repoVersion -FaultHook $corruptHook | Out-Null
+    } 'corrupted staged bytes are refused by archive verification'
+    Assert-True (-not (Test-Path -LiteralPath (Join-Path $packageCorrupt.Release "FastVRecorder-$repoVersion-win-x64.zip"))) 'a corrupted package publishes no archive'
+
+    $packageMutate = New-PackageFixture -Root (Join-Path $sandbox 'package-mutate')
+    $mutateHook = {
+        param($point, $detail)
+        if ($point -eq 'before-source-reverify') {
+            Add-Content -LiteralPath (Join-Path $detail 'FastVRecorder.exe') -Value 'MUTATED'
+        }
+    }
+    Assert-Throws {
+        & $packageScript -Source $packageMutate.Source -ReleaseDir $packageMutate.Release -Version $repoVersion -FaultHook $mutateHook | Out-Null
+    } 'source mutation during staging is refused'
+    Assert-True (-not (Test-Path -LiteralPath (Join-Path $packageMutate.Release "FastVRecorder-$repoVersion-win-x64.zip"))) 'a mutated source publishes no archive'
+
+    $packageManifestSwap = New-PackageFixture -Root (Join-Path $sandbox 'package-manifest-swap')
+    $swapHook = {
+        param($point, $detail)
+        if ($point -eq 'after-staging-source') {
+            Set-Content -LiteralPath (Join-Path $detail 'publish-manifest.json') -Value '{"schema":1,"files":{}}' -Encoding UTF8
+        }
+    }
+    Assert-Throws {
+        & $packageScript -Source $packageManifestSwap.Source -ReleaseDir $packageManifestSwap.Release -Version $repoVersion -FaultHook $swapHook | Out-Null
+    } 'manifest replacement during staging is refused'
+    Assert-True (-not (Test-Path -LiteralPath (Join-Path $packageManifestSwap.Release "FastVRecorder-$repoVersion-win-x64.zip"))) 'a replaced manifest publishes no archive'
+
+    $packageRuntime = New-PackageFixture -Root (Join-Path $sandbox 'package-runtime') -ExtraFiles @{ 'config\settings.json' = '{"private":true}' }
+    Assert-Throws {
+        & $packageScript -Source $packageRuntime.Source -ReleaseDir $packageRuntime.Release -Version $repoVersion | Out-Null
+    } 'a manifest that names runtime data is refused'
+    Assert-True (-not (Test-Path -LiteralPath (Join-Path $packageRuntime.Release "FastVRecorder-$repoVersion-win-x64.zip"))) 'runtime-data manifest publishes no archive'
+
+    $packageExisting = New-PackageFixture -Root (Join-Path $sandbox 'package-existing')
+    $existingZip = Join-Path $packageExisting.Release "FastVRecorder-$repoVersion-win-x64.zip"
+    Set-Content -LiteralPath $existingZip -Value 'already-published-different-bytes'
+    Assert-Throws {
+        & $packageScript -Source $packageExisting.Source -ReleaseDir $packageExisting.Release -Version $repoVersion | Out-Null
+    } 'a same-version archive with different bytes is never replaced'
+    Assert-True ((Get-Content -LiteralPath $existingZip -Raw) -match 'already-published-different-bytes') 'the published archive survives the refusal'
+
+    $packageConcurrent = New-PackageFixture -Root (Join-Path $sandbox 'package-concurrent')
+    & $packageScript -Source $packageConcurrent.Source -ReleaseDir $packageConcurrent.Release -Version $repoVersion | Out-Null
+    $concurrentZip = Join-Path $packageConcurrent.Release "FastVRecorder-$repoVersion-win-x64.zip"
+    $expectedConcurrent = Hash-Of $concurrentZip
+    $childArgs = '-NoProfile -ExecutionPolicy Bypass -File "{0}" -Source "{1}" -ReleaseDir "{2}" -Version {3}' -f `
+        $packageScript, $packageConcurrent.Source, $packageConcurrent.Release, $repoVersion
+    # Launch the same PowerShell host: a PS7 parent's PSModulePath cannot service a Windows
+    # PowerShell child (and vice versa), so the concurrency test must not cross hosts.
+    $hostPath = (Get-Process -Id $PID).Path
+    $childOne = Start-Process -FilePath $hostPath -ArgumentList $childArgs -PassThru -WindowStyle Hidden
+    $childTwo = Start-Process -FilePath $hostPath -ArgumentList $childArgs -PassThru -WindowStyle Hidden
+    $childOne.WaitForExit()
+    $childTwo.WaitForExit()
+    Assert-True (($childOne.ExitCode -eq 0) -or ($childTwo.ExitCode -eq 0)) 'at least one concurrent package completes'
+    Assert-True ((Hash-Of $concurrentZip) -eq $expectedConcurrent) 'concurrent packaging leaves the verified archive intact'
 }
 finally {
     try { Remove-Item -LiteralPath $sandbox -Recurse -Force } catch { }

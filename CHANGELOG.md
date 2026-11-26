@@ -2,6 +2,70 @@
 
 All notable changes to FastVRecorder are recorded here.
 
+## 0.0.6 — 2026-11-27
+
+Transactional-integrity pass (SAIHANDOFF-5). 0.0.5's tag and archive predate the T-15..T-18
+reliability commits; 0.0.6 is rebuilt from the current source tree and is the first candidate that
+contains all of them.
+
+### History index
+- Load now reports an explicit mechanical state (missing, readable, backup recovery, unreadable
+  primary, damaged primary/backup) and never collapses a locked or damaged primary into "no
+  entries". A damaged primary is kept as `history.json.corrupt` and is never rotated into a valid
+  `.bak`; an unreadable primary or backup keeps both files untouched.
+- The store remembers the primary's SHA-256 and re-reads it before every write. A newer valid
+  document written by another process is merged path-by-path: untouched entries keep the newer
+  notes/pins while local adds, updates and removals are reapplied. A newer unreadable or malformed
+  document refuses the stale write with an actionable status.
+- Access restored during the same process lifetime re-reads and merges the primary instead of
+  remaining read-only until restart. A no-change save never creates or rewrites an empty index.
+- `Snapshot`/`Latest` return detached copies; the live entry objects stay under the store lock.
+
+### Startup and cross-session exclusion
+- A writable portable root whose instance lease cannot be acquired for reasons other than a live
+  owner now refuses startup with a clear message. Previously the app composed anyway, which could
+  let two Windows sessions write the same History, settings, counters and journal.
+- Both leases (instance and recovery) use a stable lock file that is never deleted during ordinary
+  release. Ownership is proven atomically with `FileMode.CreateNew`; an existing file is opened
+  exclusively and is never truncated or re-attributed. Concurrent acquisition, repeated dispose,
+  a directory at the lock path and read-only user lock files are covered by tests. A stale lock
+  from a crash is reusable.
+- A read-only portable folder remains supported as a genuinely non-mutating mode: settings,
+  History, counters and the recovery journal are loaded but never written.
+
+### Durable finalization
+- Segment finalization is now a small state machine: the journal records the exact reserved final
+  path before the rename (`committing`) and the published path, duration and size after it. A WAV
+  segment retires its receipt only after the History write succeeded; an MP3 segment keeps the
+  receipt until the MP3 is published and indexed. Journal write failures are observable.
+- On the next launch, `committing`/`published` receipts are reconciled first: a verified committed
+  WAV (or verified MP3 sibling) is indexed exactly once and only then retired. The crash matrix
+  before rename, after rename, during History persistence and during MP3 transition is covered by
+  injected-failure tests: no lost audio, no duplicate index entry, existing notes/pins preserved.
+
+### Recovery source identity and path safety
+- A read guard handle (`FileShare.Read`) is held for the whole recovery, denying writers and
+  deleters after the ownership probe. Source length/last-write identity is re-checked before
+  publication; a changed source discards the output and writes no permanent receipt.
+- The configured root and journal-derived directory chains are checked for reparse points; a
+  journal path outside the configured roots is accepted only through a real directory chain.
+  Recovery work is bounded (2000 folders / 10000 candidates) with the remainder retried later.
+
+### Packaging
+- One immutable manifest generation governs the whole package: the bytes are read and parsed once,
+  that exact snapshot is staged and hashed, and a live manifest/source change during staging aborts
+  the package. Checksums in `SHA256SUMS.txt` are now derived from the verified archive member, not
+  from the source folder.
+- The checksum ledger is replaced atomically. A same-version archive with different bytes is never
+  replaced; a byte-identical rebuild keeps the existing artifact. Release and source publication
+  locks serialize concurrent packaging/publishing, staging is copied inside the release volume, and
+  a failed ledger write removes an archive that this run was first to publish.
+- Non-ASCII entry names are staged through deterministic ASCII aliases of identical UTF-8 length
+  and restored in the archive (ZIP UTF-8 flag), so the Windows bsdtar limitation no longer forces
+  ASCII-only payloads. Reproducibility across PowerShell 5.1 and 7 is preserved.
+- `Package.ps1` rejects manifest entries that name runtime data, journals, partial/recovered files
+  or lock files even when a damaged/external manifest lists them.
+
 ## 0.0.5 — 2026-11-26
 
 Final stabilization pass (SAIHANDOFF-4): recovery ownership, durable indexing, receipt identity,

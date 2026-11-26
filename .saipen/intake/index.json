@@ -1,6 +1,11 @@
 {
-  "active": {},
-  "next_id": 11,
+  "active": {
+    "SRC-011": {
+      "linked_work": "T-19",
+      "source_sha256": "d1b81ee053d5ea04e9b147145994009f8e5d3a8ff7435389ec89010fa7e4e808"
+    }
+  },
+  "next_id": 12,
   "schema_version": 1,
   "tombstones": {
     "SRC-001": {
