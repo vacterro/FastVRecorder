@@ -441,6 +441,51 @@ public sealed class RecoveryHardeningTests : TempDirectoryTest
         Assert.True(File.Exists(part));
     }
 
+    [Fact]
+    public void JournalPathThroughANestedJunctionIsIgnored()
+    {
+        var harness = CreateHarness();
+        var target = Path.Combine(Root, "junction-target");
+        Directory.CreateDirectory(target);
+        var link = Path.Combine(harness.Folder, "linked");
+        try
+        {
+            var start = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo
+            {
+                FileName = "cmd.exe",
+                Arguments = $"/c mklink /J \"{link}\" \"{target}\"",
+                CreateNoWindow = true,
+                UseShellExecute = false,
+            });
+            start!.WaitForExit();
+            if (!Directory.Exists(link)) return; // junction creation unavailable on this host
+
+            var part = Path.Combine(target, "leak.wav.part");
+            var format = TargetFormat.Standard;
+            using (var stream = new FileStream(part, FileMode.CreateNew, FileAccess.Write, FileShare.Read))
+            {
+                stream.Write(WavHeader.Build(format, 0));
+                stream.Write(new byte[4800]);
+            }
+
+            harness.Journal.Add(new JournalEntry
+            {
+                PartPath = Path.Combine(link, "leak.wav.part"),
+                StartedUtc = DateTime.UtcNow,
+            });
+            var service = new RecoveryService(harness.Paths, harness.Journal, harness.History, NullLog.Instance, () => harness.Settings);
+
+            var report = service.RecoverAll();
+
+            Assert.Empty(report.Recovered);
+            Assert.Empty(Directory.GetFiles(target, "*_RECOVERED.wav"));
+        }
+        finally
+        {
+            try { if (Directory.Exists(link)) Directory.Delete(link); } catch { }
+        }
+    }
+
     private sealed class ShortReadStream : Stream
     {
         private readonly byte[] _data;

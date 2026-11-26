@@ -107,7 +107,7 @@ public sealed class RecoveryService
                     continue;
                 }
 
-                if (!IsUnderAnyRoot(roots, full) && HasReparseAncestor(full))
+                if (HasRedirectedAncestor(roots, full))
                 {
                     // A journal path outside the configured roots is supported (moved or
                     // external storage), but only when its directory chain is real: a
@@ -259,16 +259,34 @@ public sealed class RecoveryService
         roots.Any(root => PathSafety.IsUnder(root, path));
 
     /// <summary>
-    /// True when any directory above <paramref name="path"/> is a junction/symlink. An unknown
-    /// ancestry is treated as unsafe so a journal-derived path is never followed blindly.
+    /// True when a journal-derived path is redirected. A configured root may itself be a real
+    /// path chosen by the user; every directory BELOW it must be real. A path outside every root
+    /// (moved/external storage) must have a fully real directory chain.
     /// </summary>
-    private static bool HasReparseAncestor(string path)
+    private static bool HasRedirectedAncestor(IReadOnlyList<string> roots, string path)
     {
         try
         {
-            var parent = Path.GetDirectoryName(Path.GetFullPath(path));
+            var full = Path.GetFullPath(path);
+            string? matchedRoot = null;
+            foreach (var root in roots)
+            {
+                if (PathSafety.IsUnder(root, full))
+                {
+                    matchedRoot = Path.TrimEndingDirectorySeparator(Path.GetFullPath(root));
+                    break;
+                }
+            }
+
+            var parent = Path.GetDirectoryName(full);
             while (!string.IsNullOrEmpty(parent))
             {
+                if (matchedRoot is not null &&
+                    string.Equals(Path.TrimEndingDirectorySeparator(parent), matchedRoot, StringComparison.OrdinalIgnoreCase))
+                {
+                    break;
+                }
+
                 if ((File.GetAttributes(parent) & FileAttributes.ReparsePoint) != 0) return true;
                 var next = Path.GetDirectoryName(parent);
                 if (string.Equals(next, parent, StringComparison.OrdinalIgnoreCase)) break;
@@ -304,7 +322,7 @@ public sealed class RecoveryService
                 continue;
             }
 
-            if (!IsUnderAnyRoot(roots, finalPath) && HasReparseAncestor(finalPath))
+            if (HasRedirectedAncestor(roots, finalPath))
             {
                 _log.Warn("A published journal entry whose directory chain is redirected is ignored: " + finalPath);
                 continue;
