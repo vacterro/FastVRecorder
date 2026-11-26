@@ -1,0 +1,16 @@
+{
+  "actionable": 1,
+  "archive_ref": ".saipen/archive/source/SRC-011.md",
+  "closed_at": "2026-11-26T23:44:44Z",
+  "closure_event": null,
+  "linked_work": "T-19",
+  "linked_works": [
+    "T-19"
+  ],
+  "receipt_id": "SRC-011",
+  "requirements": 1,
+  "schema_version": 1,
+  "source_sha256": "d1b81ee053d5ea04e9b147145994009f8e5d3a8ff7435389ec89010fa7e4e808",
+  "status": "CLOSED",
+  "unresolved": 0
+}

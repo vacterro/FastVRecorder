@@ -1,0 +1,35 @@
+{
+  "op_id": "source.disposition_set-75583fdbc14540dc99ff5c30cc723336",
+  "operation": "source.disposition_set",
+  "created_at": "2026-11-26T23:44:37Z",
+  "agent": "saipen",
+  "project_identity": "v:\\___vac\\__k\\__code\\_py\\_fastvrecorder",
+  "project_lineage": "lineage-259f15286ad243239aa52a2616060cea",
+  "semantic_payload_hash": "0986099bece81d88",
+  "preconditions": {
+    ".saipen/intake/coverage/SRC-011.json": "18bec12a6ee2066b"
+  },
+  "read_preconditions": {
+    ".saipen/intake/active/SRC-011.meta.json": "83311842c3c3f8a8",
+    ".saipen/intake/contracts/SRC-011.json": "7e67c9d45814546a"
+  },
+  "verification_policy": "core_fast",
+  "status": "COMMITTED",
+  "progress_index": 1,
+  "targets": [
+    {
+      "path": ".saipen/intake/coverage/SRC-011.json",
+      "role": "coverage",
+      "action": "write",
+      "before_hash": "18bec12a6ee2066b",
+      "after_hash": "670698fafc75a6a7",
+      "applied": true
+    }
+  ],
+  "receipt_metadata": {
+    "receipt": "SRC-011",
+    "rid": "SRC-011:R001",
+    "disposition": "VERIFIED",
+    "work": "T-19"
+  }
+}

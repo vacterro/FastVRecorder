@@ -27,11 +27,11 @@
      write that field name next to a concrete id anywhere in this file. -->
 
 ## DOING
-- [/] T-19 [P2] Autonomous night shift Wave A-J: history persistence safety, cross-session lease, durable finalization, recovery identity, packaging integrity, release truth... | verify: the requested change is present and demonstrated against the user own description of it | request_witness: model_supplied | source_receipts: SRC-011 | owner: saipen | claim_time: 2026-11-26T23:43:05Z
 
 ## TODO
 
 ## DONE
+- [x] T-19 [P2] Autonomous night shift Wave A-J: history persistence safety, cross-session lease, durable finalization, recovery identity, packaging integrity, release truth... | verify: the requested change is present and demonstrated against the user own description of it | request_witness: model_supplied | source_receipts: SRC-011 | owner: saipen | claim_time: 2026-11-26T23:43:05Z | closure_mode: own_patch | publication_state: pending
 - [x] T-15 [P2] recovery lease must never delete a pre-existing user file named .fastvrecorder-recovery.lock | verify: create Recordings/.fastvrecorder-recovery.lock with user bytes, run the recovery scan, and verify the file and bytes survive while a stale owned lease is still handled safely | owner: saipen | claim_time: 2026-11-26T13:50:41Z | closure_mode: own_patch | publication_state: pending
 - [x] T-16 [P2] Package.ps1 must verify the produced ZIP entries and hashes against publish-manifest.json | verify: corrupt or omit one staged file and verify Package.ps1 fails after re-opening the archive; a good package passes entry-by-entry name/size/SHA-256 comparison | owner: saipen | claim_time: 2026-11-26T13:47:53Z | closure_mode: own_patch | publication_state: pending
 - [x] T-17 [P3] protect History index from cross-session lost updates (Local single-instance mutex allows two sessions; HistoryStore is process-local) | verify: two stores/processes add different entries and a reload contains both, or the second save is refused with a surfaced conflict; reproduce the current one-entry loss first | owner: saipen | claim_time: 2026-11-26T13:42:42Z | closure_mode: own_patch | publication_state: pending

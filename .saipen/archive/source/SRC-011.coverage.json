@@ -3,10 +3,10 @@
     "SRC-011:R001": {
       "actionable": true,
       "class": "requirement",
-      "disposition": "UNKNOWN",
-      "evidence": null,
+      "disposition": "VERIFIED",
+      "evidence": "E-260",
       "text": "Autonomous night shift Wave A-J: history persistence safety, cross-session lease, durable finalization, recovery identity, packaging integrity, release truth, hardware acceptance, performance, maintenance readiness",
-      "verification": null,
+      "verification": "E-255",
       "work": "T-19"
     }
   },
