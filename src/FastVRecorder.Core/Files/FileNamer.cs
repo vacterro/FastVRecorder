@@ -121,6 +121,36 @@ public sealed class FileNamer
         throw new IOException($"Could not reserve a unique file name in '{dir}'.");
     }
 
+    /// <summary>
+    /// The single naming contract shared by collision resolution and recovery validation. A name
+    /// derived from a reserved recording is the exact stem or any number of numeric collision
+    /// groups appended by <see cref="NextFreePath"/> (`stem`, `stem_001`, `stem_001_001`, ...).
+    /// Successive WAV and MP3 collision resolution composes, so validation must compose too.
+    /// </summary>
+    public static bool IsDerivedRecordingStem(string baseStem, string outputStem)
+    {
+        if (string.IsNullOrWhiteSpace(baseStem) || string.IsNullOrWhiteSpace(outputStem)) return false;
+        if (string.Equals(outputStem, baseStem, StringComparison.OrdinalIgnoreCase)) return true;
+        if (!outputStem.StartsWith(baseStem + "_", StringComparison.OrdinalIgnoreCase)) return false;
+
+        var suffix = outputStem[(baseStem.Length + 1)..];
+        var groupStart = 0;
+        for (var i = 0; i <= suffix.Length; i++)
+        {
+            if (i != suffix.Length && suffix[i] != '_') continue;
+            var length = i - groupStart;
+            if (length < 3) return false;
+            for (var j = groupStart; j < i; j++)
+            {
+                if (!char.IsAsciiDigit(suffix[j])) return false;
+            }
+
+            groupStart = i + 1;
+        }
+
+        return true;
+    }
+
     /// <summary>Finds a free final path for a rename (used if the target appeared after reservation).</summary>
     public static string NextFreePath(string desiredPath)
     {

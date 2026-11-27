@@ -1,5 +1,6 @@
 using FastVRecorder.Core.Audio;
 using FastVRecorder.Core.Diagnostics;
+using FastVRecorder.Core.Recovery;
 using NAudio.MediaFoundation;
 using NAudio.Wave;
 
@@ -64,23 +65,69 @@ public static class Mp3Encoder
     /// decodable and its duration is plausible, then publishes it without overwriting. The source
     /// WAV is never touched here; the caller keeps it until it has committed the result.
     /// </summary>
-    public static bool TryEncode(string wavPath, string mp3Path, int bitrateKbps, ILog log, out string? error)
+    public static bool TryEncode(string wavPath, string mp3Path, int bitrateKbps, ILog log, out string? error) =>
+        TryEncode(wavPath, mp3Path, bitrateKbps, log, out _, out error);
+
+    /// <summary>
+    /// Same as <see cref="TryEncode(string, string, int, ILog, out string?)"/> but also reports the
+    /// exact SHA-256 of the encoded bytes, established while the file is still encoder-owned.
+    /// </summary>
+    public static bool TryEncode(
+        string wavPath,
+        string mp3Path,
+        int bitrateKbps,
+        ILog log,
+        out string? encodedSha256,
+        out string? error)
     {
-        var temporary = mp3Path + ".tmp-" + Guid.NewGuid().ToString("N") + ".mp3";
+        encodedSha256 = null;
+        if (!TryEncodeToTemporary(wavPath, mp3Path, bitrateKbps, log, out var temporary, out encodedSha256, out error))
+        {
+            return false;
+        }
+
+        try
+        {
+            return TryPublishTemporary(temporary!, mp3Path, encodedSha256, out error);
+        }
+        finally
+        {
+            TryDelete(temporary!);
+        }
+    }
+
+    /// <summary>
+    /// Encodes into an encoder-owned temporary file and returns its SHA-256 before any rename.
+    /// The caller must persist that identity durably and then call
+    /// <see cref="TryPublishTemporary"/>; cleanup of <paramref name="temporaryPath"/> is the
+    /// caller's responsibility on every failure path.
+    /// </summary>
+    public static bool TryEncodeToTemporary(
+        string wavPath,
+        string destinationHint,
+        int bitrateKbps,
+        ILog log,
+        out string? temporaryPath,
+        out string? encodedSha256,
+        out string? error)
+    {
+        temporaryPath = destinationHint + ".tmp-" + Guid.NewGuid().ToString("N") + ".mp3";
+        encodedSha256 = null;
+        error = null;
         try
         {
             MediaFoundationApi.Startup();
             using var source = new WaveFileReader(wavPath);
-            MediaFoundationEncoder.EncodeToMp3(source, temporary, Math.Clamp(bitrateKbps, 32, 320) * 1000);
+            MediaFoundationEncoder.EncodeToMp3(source, temporaryPath, Math.Clamp(bitrateKbps, 32, 320) * 1000);
 
-            var info = new FileInfo(temporary);
+            var info = new FileInfo(temporaryPath);
             if (!info.Exists || info.Length < 512)
             {
                 error = "The MP3 encoder produced no usable data.";
                 return false;
             }
 
-            using (var check = new MediaFoundationReader(temporary))
+            using (var check = new MediaFoundationReader(temporaryPath))
             {
                 if (check.TotalTime <= TimeSpan.Zero)
                 {
@@ -97,27 +144,57 @@ public static class Mp3Encoder
                 }
             }
 
-            if (File.Exists(mp3Path))
+            encodedSha256 = AudioIdentity.TryFileSha256(temporaryPath);
+            if (encodedSha256 is null)
             {
-                error = "The MP3 destination already exists; refusing to overwrite it.";
+                error = "The encoded MP3 bytes could not be read back for identity verification.";
                 return false;
             }
 
-            File.Move(temporary, mp3Path, overwrite: false);
-            error = null;
             return true;
         }
         catch (Exception ex)
         {
             log.Error($"MP3 encoding failed for {Path.GetFileName(wavPath)}", ex);
             error = ex.Message;
-            TryDelete(temporary);
             return false;
         }
-        finally
+    }
+
+    /// <summary>
+    /// Moves a verified encoder-owned temporary file to its final destination without overwriting,
+    /// then revalidates the final bytes against the expected identity. A mismatch keeps the file
+    /// (receipts already name it) and reports failure instead of claiming the conversion.
+    /// </summary>
+    public static bool TryPublishTemporary(string temporaryPath, string mp3Path, string? expectedSha256, out string? error)
+    {
+        error = null;
+        if (string.IsNullOrWhiteSpace(expectedSha256))
         {
-            TryDelete(temporary);
+            error = "The encoded MP3 identity is missing; refusing to publish unbound bytes.";
+            return false;
         }
+
+        if (File.Exists(mp3Path))
+        {
+            error = "The MP3 destination already exists; refusing to overwrite it.";
+            return false;
+        }
+
+        if (!string.Equals(AudioIdentity.TryFileSha256(temporaryPath), expectedSha256, StringComparison.OrdinalIgnoreCase))
+        {
+            error = "The encoder-owned temporary file no longer matches its recorded identity; refusing to publish it.";
+            return false;
+        }
+
+        File.Move(temporaryPath, mp3Path, overwrite: false);
+        if (!AudioIdentity.MatchesFile(mp3Path, expectedSha256))
+        {
+            error = "The published MP3 does not match its recorded identity; the file was kept for recovery and the WAV is preserved.";
+            return false;
+        }
+
+        return true;
     }
 
     /// <summary>

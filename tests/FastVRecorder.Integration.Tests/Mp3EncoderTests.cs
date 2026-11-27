@@ -3,15 +3,24 @@ using FastVRecorder.Core.Diagnostics;
 using FastVRecorder.Infrastructure.Audio;
 using NAudio.Wave;
 using Xunit;
+using Xunit.Abstractions;
 
 namespace FastVRecorder.Integration.Tests;
 
 public sealed class Mp3EncoderTests : TempDirectoryTest
 {
+    private readonly ITestOutputHelper _output;
+
+    public Mp3EncoderTests(ITestOutputHelper output) => _output = output;
+
     [Fact]
     public void EncodesDecodableMp3AndKeepsTheSourceWav()
     {
-        if (!Mp3Encoder.IsAvailable) return;
+        if (!Mp3Encoder.IsAvailable)
+        {
+            _output.WriteLine("Mp3Encoder.IsAvailable=false; codec-dependent assertions in this test were not executed.");
+            return;
+        }
 
         var wav = Path.Combine(Root, "source.wav");
         using (var writer = WavStreamWriter.CreateNew(wav, TargetFormat.Standard))
@@ -32,7 +41,11 @@ public sealed class Mp3EncoderTests : TempDirectoryTest
     [Fact]
     public void ExistingDestinationIsNeverOverwritten()
     {
-        if (!Mp3Encoder.IsAvailable) return;
+        if (!Mp3Encoder.IsAvailable)
+        {
+            _output.WriteLine("Mp3Encoder.IsAvailable=false; codec-dependent assertions in this test were not executed.");
+            return;
+        }
 
         var wav = Path.Combine(Root, "source.wav");
         using (var writer = WavStreamWriter.CreateNew(wav, TargetFormat.Standard))

@@ -2,6 +2,62 @@
 
 All notable changes to FastVRecorder are recorded here.
 
+## 0.0.6 — transaction identity and receipt convergence (T-21)
+
+### Audio identity
+- A completed segment's PCM payload is hashed before publication. The receipt carries the exact
+  `SourceWavSha256`, and a WAV candidate must still match it before it can be indexed as this
+  transaction.
+- MP3 output is hashed while it is still encoder-owned. The exact `EncodedSha256` is written to the
+  central journal and the beside-the-audio sidecar **before** the temporary file is renamed into
+  its final destination; a crash after the rename therefore still leaves a durable expected
+  identity.
+- The intermediate WAV is deleted only after the final MP3 is decoded, the encoded hash matches,
+  the intermediate's PCM payload matches `SourceWavSha256`, and the final file is re-hashed under a
+  shared-read guard immediately before deletion. A mismatch keeps both files and reports why.
+- Legacy receipts without an encoded identity never authorize deletion: the verified WAV is the
+  authoritative recording and both files stay.
+
+### Receipt generations and reconciliation
+- Journal entries and sidecar receipts carry a stable transaction id and a monotonic revision.
+  Reconciliation compares revisions (never wall-clock timestamps) and treats equal-revision
+  disagreement, or different transaction identities, as a conflict: both receipts are preserved
+  and no audio is deleted.
+- Published-receipt reconciliation now runs under the same exclusive folder lease as ordinary part
+  recovery; a held lease reports the skip and leaves every receipt untouched.
+- A committing receipt whose genuine `.wav.part` still exists never adopts a competing file at the
+  reserved final path.
+- Canonical and fallback sidecars for the same transaction are ordered together; a newer sibling
+  owns the outcome and a stale one is not acted on merely because it was enumerated first.
+
+### Durable cleanup
+- Cleanup returns an explicit outcome (`NotRequired`, `Completed`, `Deferred`,
+  `UnsafeIdentityMismatch`, `PersistenceFailure`). Transaction receipts are retired only after
+  indexing and a completed/not-required cleanup. A failed WAV deletion, a failed History removal,
+  a failed journal retirement or a failed sidecar retirement keeps an actionable receipt and is
+  retried idempotently.
+- `HistoryStore.TryRemove` reports whether the index change reached the disk, so audio is never
+  deleted while its intermediate History entry silently survives.
+
+### Naming
+- Collision resolution and recovery validation share one exact grammar: the reserved stem plus any
+  number of `_NNN` groups. Successive WAV (`stem_001.wav`) and MP3 (`stem_001_001.mp3`) collisions
+  are recovered without guessing or overwriting user files.
+
+### Journal residual safety
+- A cross-process OS lease serializes the generation re-read and replacement of
+  `active-recordings.json`.
+- A mostly parseable document keeps its exact bytes as `active-recordings.json.partial-corrupt`;
+  duplicate transactions resolve by revision; an explicit reload re-applies pending mutations; a
+  tombstone retires only the transaction instance it was created for; and a missing primary with an
+  unreadable backup refuses writes instead of rotating that generation away.
+
+### Verification
+- 258 xUnit tests (143 Core + 115 Integration), 0 failed, 0 skipped. The suite records
+  `Mp3Encoder.IsAvailable=True` and reports zero conditional early-return notes when run with
+  `FVR_REQUIRE_MP3=1`, so codec-dependent assertions actually executed.
+- Publish safety: 158 passed, 0 failed, 2 skipped on Windows PowerShell 5.1 and PowerShell 7.
+
 ## 0.0.6 — 2026-11-27
 
 Transactional-integrity pass (SAIHANDOFF-5). 0.0.5's tag and archive predate the T-15..T-18

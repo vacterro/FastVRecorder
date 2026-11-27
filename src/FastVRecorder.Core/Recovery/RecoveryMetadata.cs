@@ -17,6 +17,12 @@ public sealed class RecoveryMetadata
 
     public string RecordingId { get; set; } = Guid.NewGuid().ToString("N");
 
+    /// <summary>
+    /// Monotonic transaction revision. Every durable state transition increments it, so two
+    /// receipts for the same transaction can be ordered without trusting wall-clock timestamps.
+    /// </summary>
+    public long Revision { get; set; }
+
     public string BaseName { get; set; } = string.Empty;
 
     /// <summary>Final path originally reserved for the finished recording (MP3 path for MP3 output).</summary>
@@ -76,6 +82,19 @@ public sealed class RecoveryMetadata
 
     /// <summary>SHA-256 of the recovered PCM payload, binding the output to this recording.</summary>
     public string? SourceDataSha256 { get; set; }
+
+    /// <summary>
+    /// SHA-256 of the PCM payload this transaction produced. Persisted before publication and
+    /// rechecked before any destructive cleanup, so a same-length replacement WAV is detected.
+    /// </summary>
+    public string? SourceWavSha256 { get; set; }
+
+    /// <summary>
+    /// SHA-256 of the encoder-owned MP3 bytes, recorded before the temporary file is renamed into
+    /// its final destination. Recovery deletes the intermediate WAV only after this exact
+    /// identity is revalidated on the final file.
+    /// </summary>
+    public string? EncodedSha256 { get; set; }
 
     public string? RecoveryError { get; set; }
 }

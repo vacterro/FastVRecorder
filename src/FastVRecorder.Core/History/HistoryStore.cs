@@ -366,19 +366,33 @@ public sealed class HistoryStore
         return added;
     }
 
-    public void Remove(string path)
+    public void Remove(string path) => TryRemove(path);
+
+    /// <summary>
+    /// Removes one entry and reports whether the index reached the disk. A caller that deletes
+    /// audio must use this result: a failed index write would otherwise leave a History entry
+    /// pointing at a file that no longer exists.
+    /// </summary>
+    public bool TryRemove(string path)
     {
+        bool saved;
         lock (_lock)
         {
-            if (_entries.RemoveAll(e => string.Equals(e.Path, path, StringComparison.OrdinalIgnoreCase)) > 0)
+            var removed = _entries.RemoveAll(e => string.Equals(e.Path, path, StringComparison.OrdinalIgnoreCase)) > 0;
+            if (removed)
             {
                 _dirty.Add(path);
                 _removed.Add(path);
-                SaveLocked(forceWrite: true);
             }
+
+            // An earlier failed save may still be pending even when this path was already absent.
+            saved = removed || _dirty.Count > 0 || _removed.Count > 0
+                ? SaveLocked(forceWrite: true)
+                : true;
         }
 
         Changed?.Invoke(this, EventArgs.Empty);
+        return saved;
     }
 
     public void Update(string path, Action<HistoryEntry> mutate)

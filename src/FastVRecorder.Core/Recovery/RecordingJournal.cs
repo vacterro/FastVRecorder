@@ -1,3 +1,4 @@
+using System.Text;
 using System.Text.Json;
 using FastVRecorder.Core.Files;
 
@@ -7,6 +8,12 @@ namespace FastVRecorder.Core.Recovery;
 public sealed class JournalEntry
 {
     public required string PartPath { get; set; }
+
+    /// <summary>Stable transaction identity shared with the beside-the-audio receipt.</summary>
+    public string? TransactionId { get; set; }
+
+    /// <summary>Monotonic revision of the transaction state, used to order conflicting receipts.</summary>
+    public long Revision { get; set; }
 
     public string? MetaPath { get; set; }
 
@@ -33,9 +40,17 @@ public sealed class JournalEntry
 
     public long? SizeBytes { get; set; }
 
+    /// <summary>SHA-256 of the PCM payload this transaction produced.</summary>
+    public string? SourceWavSha256 { get; set; }
+
+    /// <summary>SHA-256 of the encoded MP3 bytes, recorded before the final rename.</summary>
+    public string? EncodedSha256 { get; set; }
+
     public JournalEntry Clone() => new()
     {
         PartPath = PartPath,
+        TransactionId = TransactionId,
+        Revision = Revision,
         MetaPath = MetaPath,
         FinalPath = FinalPath,
         StartedUtc = StartedUtc,
@@ -44,6 +59,8 @@ public sealed class JournalEntry
         IntermediatePath = IntermediatePath,
         DurationSeconds = DurationSeconds,
         SizeBytes = SizeBytes,
+        SourceWavSha256 = SourceWavSha256,
+        EncodedSha256 = EncodedSha256,
     };
 }
 
@@ -114,6 +131,7 @@ public sealed class RecordingJournal
     private List<JournalEntry> _entries = new();
     private readonly HashSet<string> _dirty = new(StringComparer.OrdinalIgnoreCase);
     private readonly HashSet<string> _removed = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Dictionary<string, string> _removedFingerprints = new(StringComparer.OrdinalIgnoreCase);
     private Dictionary<string, string> _loadedFingerprints = new(StringComparer.OrdinalIgnoreCase);
     private string? _lastDiskTextHash;
     private bool _suppressBackupOnce;
@@ -168,6 +186,15 @@ public sealed class RecordingJournal
     {
         lock (_lock)
         {
+            // An explicit reload must not silently drop a mutation whose save failed. Pending
+            // adds/updates and tombstones are re-applied on top of the newly loaded document.
+            var pendingDirty = _dirty.ToList();
+            var pendingRemoved = _removed.ToList();
+            var pendingEntries = _entries
+                .GroupBy(e => Key(e.PartPath), StringComparer.OrdinalIgnoreCase)
+                .Where(g => pendingDirty.Contains(g.Key))
+                .ToDictionary(g => g.Key, g => g.Last().Clone(), StringComparer.OrdinalIgnoreCase);
+
             var backupPath = _path + ".bak";
             var primary = DocumentFile.TryRead(_path);
             var backup = DocumentFile.TryRead(backupPath);
@@ -179,6 +206,7 @@ public sealed class RecordingJournal
             LoadedDocumentHash = null;
             _dirty.Clear();
             _removed.Clear();
+            _removedFingerprints.Clear();
             _loadedFingerprints.Clear();
             LastSaveMergedExternalChanges = false;
             LastSaveState = JournalSaveState.Clean;
@@ -186,95 +214,138 @@ public sealed class RecordingJournal
             LoadDetail = null;
             CanSave = true;
 
+            var loaded = new List<JournalEntry>();
             if (primary.State == DocumentReadState.Readable && primary.Text is not null)
             {
                 _lastDiskTextHash = DocumentFile.HashText(primary.Text);
                 LoadedDocumentHash = _lastDiskTextHash;
                 if (TryParse(primary.Text) is { } entries)
                 {
-                    _entries = entries;
-                    RememberFingerprints(entries);
-                    LoadState = JournalLoadState.Readable;
-                    return;
+                    loaded = entries.Entries;
+                    if (entries.Skipped > 0 || entries.Duplicates > 0)
+                    {
+                        PreservePartiallyParseable(primary.Text, entries);
+                        LoadState = JournalLoadState.Readable;
+                        LoadDetail = "active-recordings.json contained " + entries.Skipped +
+                                     " unreadable and " + entries.Duplicates +
+                                     " duplicate transaction entries; the original bytes were kept as active-recordings.json.partial-corrupt.";
+                    }
+                    else
+                    {
+                        LoadState = JournalLoadState.Readable;
+                    }
                 }
-
-                // Readable but malformed. Preserve the bytes, and never rotate this document into
-                // the valid-backup slot on the next write.
-                PreserveCorrupt();
-                _suppressBackupOnce = true;
-                if (backup.State == DocumentReadState.Readable && backup.Text is not null &&
-                    TryParse(backup.Text) is { } fromBackup)
+                else
                 {
-                    _entries = fromBackup;
-                    _backupProvidedEntries = true;
-                    RememberFingerprints(fromBackup);
-                    LoadState = JournalLoadState.RecoveredFromBackup;
-                    LoadDetail = "active-recordings.json is damaged; the previous valid journal was restored from its backup.";
-                    return;
+                    // Readable but malformed. Preserve the bytes, and never rotate this document
+                    // into the valid-backup slot on the next write.
+                    PreserveCorrupt();
+                    _suppressBackupOnce = true;
+                    if (backup.State == DocumentReadState.Readable && backup.Text is not null &&
+                        TryParse(backup.Text) is { } fromBackup)
+                    {
+                        loaded = fromBackup.Entries;
+                        _backupProvidedEntries = true;
+                        LoadState = JournalLoadState.RecoveredFromBackup;
+                        LoadDetail = "active-recordings.json is damaged; the previous valid journal was restored from its backup.";
+                    }
+                    else if (backup.State is DocumentReadState.AccessDenied or DocumentReadState.SharingViolation or DocumentReadState.IoError)
+                    {
+                        LoadState = JournalLoadState.DamagedPrimaryBackupUnreadable;
+                        CanSave = false;
+                        LoadDetail = "active-recordings.json is damaged AND its backup cannot be read; nothing will be overwritten until the backup is accessible.";
+                    }
+                    else
+                    {
+                        LoadState = JournalLoadState.DamagedPrimary;
+                        LoadDetail = "active-recordings.json is damaged; the damaged file was kept as active-recordings.json.corrupt and the journal starts empty.";
+                    }
                 }
-
-                if (backup.State is DocumentReadState.AccessDenied or DocumentReadState.SharingViolation or DocumentReadState.IoError)
-                {
-                    _entries = new List<JournalEntry>();
-                    LoadState = JournalLoadState.DamagedPrimaryBackupUnreadable;
-                    CanSave = false;
-                    LoadDetail = "active-recordings.json is damaged AND its backup cannot be read; nothing will be overwritten until the backup is accessible.";
-                    return;
-                }
-
-                _entries = new List<JournalEntry>();
-                LoadState = JournalLoadState.DamagedPrimary;
-                LoadDetail = "active-recordings.json is damaged; the damaged file was kept as active-recordings.json.corrupt and the journal starts empty.";
-                return;
             }
-
-            if (primary.State == DocumentReadState.Missing)
+            else if (primary.State == DocumentReadState.Missing)
             {
                 if (backup.State == DocumentReadState.Readable && backup.Text is not null)
                 {
                     if (TryParse(backup.Text) is { } fromBackup)
                     {
-                        _entries = fromBackup;
+                        loaded = fromBackup.Entries;
                         _backupProvidedEntries = true;
-                        RememberFingerprints(fromBackup);
                         LoadState = JournalLoadState.RecoveredFromBackup;
                         LoadDetail = "active-recordings.json was missing; the previous valid journal was restored from its backup.";
-                        return;
                     }
-
-                    _entries = new List<JournalEntry>();
-                    LoadState = JournalLoadState.DamagedBackup;
-                    LoadDetail = "active-recordings.json is missing and its backup is damaged; the journal starts empty.";
-                    return;
+                    else
+                    {
+                        LoadState = JournalLoadState.DamagedBackup;
+                        LoadDetail = "active-recordings.json is missing and its backup is damaged; the journal starts empty.";
+                    }
                 }
-
-                _entries = new List<JournalEntry>();
-                LoadState = JournalLoadState.Missing;
-                if (backup.State is DocumentReadState.AccessDenied or DocumentReadState.SharingViolation or DocumentReadState.IoError)
+                else if (backup.State is DocumentReadState.AccessDenied or DocumentReadState.SharingViolation or DocumentReadState.IoError)
                 {
-                    LoadDetail = "active-recordings.json is missing and its backup is currently unreadable; the journal starts empty.";
+                    // The primary is gone but the only surviving generation is unreadable. Writing
+                    // now would rotate that unreadable backup away on the following save, so the
+                    // journal starts empty in memory and refuses writes until it can be adopted.
+                    LoadState = JournalLoadState.UnreadablePrimary;
+                    CanSave = false;
+                    LoadDetail = "active-recordings.json is missing and its backup is currently unreadable; journal writes are refused until the backup can be read.";
                 }
-
-                return;
-            }
-
-            // The primary exists but was not read (locked, denied, I/O error). This is never
-            // corruption: use a readable backup in memory but refuse every write until access is
-            // restored so the newer primary can be adopted instead of overwritten.
-            CanSave = false;
-            LoadState = JournalLoadState.UnreadablePrimary;
-            LoadDetail = DescribeUnreadablePrimary(Map(primary.State));
-            if (backup.State == DocumentReadState.Readable && backup.Text is not null &&
-                TryParse(backup.Text) is { } backupEntries)
-            {
-                _entries = backupEntries;
-                _backupProvidedEntries = true;
-                RememberFingerprints(backupEntries);
+                else
+                {
+                    LoadState = JournalLoadState.Missing;
+                }
             }
             else
             {
-                _entries = new List<JournalEntry>();
+                // The primary exists but was not read (locked, denied, I/O error). This is never
+                // corruption: use a readable backup in memory but refuse every write until access
+                // is restored so the newer primary can be adopted instead of overwritten.
+                CanSave = false;
+                LoadState = JournalLoadState.UnreadablePrimary;
+                LoadDetail = DescribeUnreadablePrimary(Map(primary.State));
+                if (backup.State == DocumentReadState.Readable && backup.Text is not null &&
+                    TryParse(backup.Text) is { } backupEntries)
+                {
+                    loaded = backupEntries.Entries;
+                    _backupProvidedEntries = true;
+                }
             }
+
+            _entries = loaded;
+            RememberFingerprints(loaded);
+            ReapplyPendingLocked(pendingDirty, pendingEntries, pendingRemoved);
+        }
+    }
+
+    private void ReapplyPendingLocked(
+        IReadOnlyCollection<string> dirty,
+        IReadOnlyDictionary<string, JournalEntry> pendingEntries,
+        IReadOnlyCollection<string> removed)
+    {
+        foreach (var key in dirty)
+        {
+            _entries.RemoveAll(e => string.Equals(Key(e.PartPath), key, StringComparison.OrdinalIgnoreCase));
+            if (pendingEntries.TryGetValue(key, out var entry))
+            {
+                _entries.Add(entry);
+                _dirty.Add(key);
+            }
+        }
+
+        foreach (var key in removed)
+        {
+            if (_removedFingerprints.TryGetValue(key, out var fingerprint))
+            {
+                // A tombstone retires the transaction instance it was created for, never a
+                // genuinely new receipt that later reused the same part path.
+                _entries.RemoveAll(e =>
+                    string.Equals(Key(e.PartPath), key, StringComparison.OrdinalIgnoreCase) &&
+                    string.Equals(Fingerprint(e), fingerprint, StringComparison.Ordinal));
+            }
+            else
+            {
+                _entries.RemoveAll(e => string.Equals(Key(e.PartPath), key, StringComparison.OrdinalIgnoreCase));
+            }
+
+            _removed.Add(key);
         }
     }
 
@@ -311,6 +382,7 @@ public sealed class RecordingJournal
             _entries.Add(entry.Clone());
             _dirty.Add(key);
             _removed.Remove(key);
+            _removedFingerprints.Remove(key);
             return SaveLocked();
         }
     }
@@ -326,6 +398,7 @@ public sealed class RecordingJournal
             mutate(entry);
             _dirty.Add(key);
             _removed.Remove(key);
+            _removedFingerprints.Remove(key);
             return SaveLocked();
         }
     }
@@ -335,12 +408,20 @@ public sealed class RecordingJournal
         lock (_lock)
         {
             var key = Key(partPath);
-            var removed = _entries.RemoveAll(e => string.Equals(Key(e.PartPath), key, StringComparison.OrdinalIgnoreCase)) > 0;
-            if (!removed && !_removed.Contains(key))
+            var existing = _entries.FirstOrDefault(e => string.Equals(Key(e.PartPath), key, StringComparison.OrdinalIgnoreCase));
+            if (existing is null && !_removed.Contains(key))
             {
                 // Nothing to retire. Return the write state: an earlier failed save may still be
                 // pending and the caller must not be told the journal is clean.
                 return !HasPendingChangesLocked || SaveLocked();
+            }
+
+            if (existing is not null)
+            {
+                _entries.Remove(existing);
+                // Remember exactly which transaction instance the tombstone retires so a later
+                // receipt that reuses the same path is not deleted by a stale tombstone.
+                _removedFingerprints[key] = Fingerprint(existing);
             }
 
             _dirty.Remove(key);
@@ -383,18 +464,29 @@ public sealed class RecordingJournal
         _ => JournalFileState.IoError,
     };
 
-    private static List<JournalEntry>? TryParse(string text)
+    private readonly record struct JournalParse(List<JournalEntry> Entries, int Skipped, int Duplicates);
+
+    private static JournalParse? TryParse(string text)
     {
         try
         {
             using var document = JsonDocument.Parse(text);
             if (document.RootElement.ValueKind != JsonValueKind.Array) return null;
 
-            var result = new List<JournalEntry>();
-            var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            // First appearance order is preserved; a duplicate transaction keeps the receipt with
+            // the highest transaction revision (never merely the last line in the file).
+            var order = new List<string>();
+            var byKey = new Dictionary<string, JournalEntry>(StringComparer.OrdinalIgnoreCase);
+            var skipped = 0;
+            var duplicates = 0;
             foreach (var element in document.RootElement.EnumerateArray())
             {
-                if (element.ValueKind is JsonValueKind.Null or JsonValueKind.Undefined) continue;
+                if (element.ValueKind is JsonValueKind.Null or JsonValueKind.Undefined)
+                {
+                    skipped++;
+                    continue;
+                }
+
                 JournalEntry? entry;
                 try
                 {
@@ -402,17 +494,32 @@ public sealed class RecordingJournal
                 }
                 catch (Exception ex) when (ex is JsonException or NotSupportedException or InvalidOperationException)
                 {
+                    skipped++;
                     continue;
                 }
 
-                if (entry is null || string.IsNullOrWhiteSpace(entry.PartPath)) continue;
-                if (!seen.Add(Key(entry.PartPath))) continue;
+                if (entry is null || string.IsNullOrWhiteSpace(entry.PartPath))
+                {
+                    skipped++;
+                    continue;
+                }
+
                 if (entry.State is null) entry.State = JournalStates.Recording;
                 if (string.IsNullOrWhiteSpace(entry.Format)) entry.Format = "WAV";
-                result.Add(entry);
+                var key = Key(entry.PartPath);
+                if (byKey.TryGetValue(key, out var existing))
+                {
+                    duplicates++;
+                    byKey[key] = PreferDuplicate(existing, entry);
+                }
+                else
+                {
+                    byKey[key] = entry;
+                    order.Add(key);
+                }
             }
 
-            return result;
+            return new JournalParse(order.Select(k => byKey[k]).ToList(), skipped, duplicates);
         }
         catch (JsonException)
         {
@@ -423,6 +530,27 @@ public sealed class RecordingJournal
             return null;
         }
     }
+
+    private static JournalEntry PreferDuplicate(JournalEntry first, JournalEntry second)
+    {
+        if (second.Revision != first.Revision) return second.Revision > first.Revision ? second : first;
+        var firstRank = StateRank(first.State);
+        var secondRank = StateRank(second.State);
+        if (secondRank != firstRank) return secondRank > firstRank ? second : first;
+        if (string.IsNullOrWhiteSpace(first.FinalPath) && !string.IsNullOrWhiteSpace(second.FinalPath)) return second;
+        if (!string.IsNullOrWhiteSpace(first.FinalPath) && string.IsNullOrWhiteSpace(second.FinalPath)) return first;
+        if (!string.IsNullOrWhiteSpace(second.EncodedSha256) && string.IsNullOrWhiteSpace(first.EncodedSha256)) return second;
+        return first;
+    }
+
+    private static int StateRank(string? state) => state?.ToLowerInvariant() switch
+    {
+        JournalStates.Published => 4,
+        JournalStates.Encoding => 3,
+        JournalStates.Committing => 2,
+        JournalStates.Recording => 1,
+        _ => 0,
+    };
 
     private static string Fingerprint(JournalEntry entry) => DocumentFile.HashText(JsonSerializer.Serialize(entry, Json));
 
@@ -460,6 +588,21 @@ public sealed class RecordingJournal
                     LoadDetail = null;
                     PrimaryState = JournalFileState.Readable;
                 }
+                else if (retry.State == DocumentReadState.Missing)
+                {
+                    // The primary vanished and the earlier load was blocked by its unreadable
+                    // backup. Re-run the load now that access may have been restored; pending
+                    // mutations are re-applied rather than discarded.
+                    Load();
+                    if (!CanSave)
+                    {
+                        LastSaveState = JournalSaveState.RefusedUnreadable;
+                        LastError = string.IsNullOrWhiteSpace(LoadDetail)
+                            ? $"active-recordings.json was not read from {_path}; refusing to overwrite it. Resolve the access problem and retry."
+                            : LoadDetail;
+                        return false;
+                    }
+                }
                 else
                 {
                     LastSaveState = JournalSaveState.RefusedUnreadable;
@@ -483,6 +626,18 @@ public sealed class RecordingJournal
         {
             LastError = null;
             return true;
+        }
+
+        // Serialize the generation check and the replacement across processes: without an
+        // OS-enforced lease another session could write between the re-read and AtomicFile.
+        using var writeLease = LockFileLease.TryAcquire(_path + ".lock", out var leaseState, out var leaseError);
+        if (writeLease is null)
+        {
+            LastSaveState = JournalSaveState.RefusedConflict;
+            LastError = leaseState == LockFileLeaseState.Held
+                ? "Another process is writing active-recordings.json; the journal write was deferred and will be retried. " + leaseError
+                : "The journal write lease could not be acquired (" + leaseState + "); the write was deferred. " + leaseError;
+            return false;
         }
 
         var current = DocumentFile.TryRead(_path);
@@ -514,6 +669,7 @@ public sealed class RecordingJournal
             _suppressBackupOnce = false;
             _dirty.Clear();
             _removed.Clear();
+            _removedFingerprints.Clear();
             RememberFingerprints(_entries);
             PrimaryState = JournalFileState.Readable;
             LastError = null;
@@ -546,6 +702,11 @@ public sealed class RecordingJournal
             return false;
         }
 
+        if (disk.Value.Skipped > 0 || disk.Value.Duplicates > 0)
+        {
+            PreservePartiallyParseable(text, disk.Value);
+        }
+
         var memory = _entries
             .GroupBy(e => Key(e.PartPath), StringComparer.OrdinalIgnoreCase)
             .ToDictionary(g => g.Key, g => g.Last(), StringComparer.OrdinalIgnoreCase);
@@ -553,11 +714,18 @@ public sealed class RecordingJournal
         var diskKeys = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var conflict = false;
 
-        foreach (var entry in disk)
+        foreach (var entry in disk.Value.Entries)
         {
             var key = Key(entry.PartPath);
             diskKeys.Add(key);
-            if (_removed.Contains(key)) continue;
+            if (_removed.Contains(key) &&
+                (!_removedFingerprints.TryGetValue(key, out var retiredFingerprint) ||
+                 string.Equals(Fingerprint(entry), retiredFingerprint, StringComparison.Ordinal)))
+            {
+                // The tombstone belongs to this exact transaction instance. A receipt that
+                // reused the path afterwards is a new transaction and survives.
+                continue;
+            }
             if (_dirty.Contains(key))
             {
                 if (!memory.TryGetValue(key, out var local))
@@ -620,6 +788,21 @@ public sealed class RecordingJournal
         try
         {
             if (File.Exists(_path)) File.Copy(_path, _path + ".corrupt", overwrite: true);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
+    }
+
+    /// <summary>
+    /// Keeps the exact bytes of a document that was mostly parseable but lost individual
+    /// transactions, so a partially recoverable receipt is never silently rewritten away.
+    /// </summary>
+    private void PreservePartiallyParseable(string text, JournalParse parse)
+    {
+        try
+        {
+            var directory = Path.GetDirectoryName(Path.GetFullPath(_path));
+            if (!string.IsNullOrEmpty(directory)) Directory.CreateDirectory(directory);
+            File.WriteAllText(_path + ".partial-corrupt", text, Encoding.UTF8);
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
     }

@@ -7,11 +7,16 @@ using FastVRecorder.Core.Settings;
 using FastVRecorder.Infrastructure.Audio;
 using FastVRecorder.Infrastructure.Recording;
 using Xunit;
+using Xunit.Abstractions;
 
 namespace FastVRecorder.Integration.Tests;
 
 public sealed class RecordingEngineTests : TempDirectoryTest
 {
+    private readonly ITestOutputHelper _output;
+
+    public RecordingEngineTests(ITestOutputHelper output) => _output = output;
+
     private static readonly SourceFormat Source = new(48000, 1, 16, IsFloat: false);
 
     private sealed record Harness(
@@ -256,7 +261,11 @@ public sealed class RecordingEngineTests : TempDirectoryTest
     [Fact]
     public async Task Mp3_WhenMediaFoundationIsAvailable_ProducesMp3AndKeepsHistory()
     {
-        if (!Mp3Encoder.IsAvailable) return;
+        if (!Mp3Encoder.IsAvailable)
+        {
+            _output.WriteLine("Mp3Encoder.IsAvailable=false; codec-dependent assertions in this test were not executed.");
+            return;
+        }
 
         var harness = CreateHarness();
         harness.Settings.Recording.Format = OutputFormat.Mp3;

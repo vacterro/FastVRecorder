@@ -8,6 +8,7 @@ using FastVRecorder.Infrastructure.Audio;
 using FastVRecorder.Infrastructure.Recovery;
 using FastVRecorder.Infrastructure.Recording;
 using Xunit;
+using Xunit.Abstractions;
 
 namespace FastVRecorder.Integration.Tests;
 
@@ -18,6 +19,10 @@ namespace FastVRecorder.Integration.Tests;
 /// </summary>
 public sealed class DurableFinalizationTests : TempDirectoryTest
 {
+    private readonly ITestOutputHelper _output;
+
+    public DurableFinalizationTests(ITestOutputHelper output) => _output = output;
+
     private static readonly SourceFormat Source = new(48000, 1, 16, IsFloat: false);
 
     private sealed record Harness(
@@ -536,7 +541,11 @@ public sealed class DurableFinalizationTests : TempDirectoryTest
     [Fact]
     public async Task BothCentralStoresUnavailable_Mp3Transaction_RecoversVerifiedMp3AndRemovesTheWav()
     {
-        if (!Mp3Encoder.IsAvailable) return;
+        if (!Mp3Encoder.IsAvailable)
+        {
+            _output.WriteLine("Mp3Encoder.IsAvailable=false; codec-dependent assertions in this test were not executed.");
+            return;
+        }
 
         var harness = CreateHarness(readOnlyHistory: true, readOnlyJournal: true, format: OutputFormat.Mp3);
         using var engine = harness.Engine;
@@ -564,7 +573,11 @@ public sealed class DurableFinalizationTests : TempDirectoryTest
     [Fact]
     public async Task CrashAfterVerifiedMp3Publication_ReconcilesMp3AndCleansTheWav()
     {
-        if (!Mp3Encoder.IsAvailable) return;
+        if (!Mp3Encoder.IsAvailable)
+        {
+            _output.WriteLine("Mp3Encoder.IsAvailable=false; codec-dependent assertions in this test were not executed.");
+            return;
+        }
 
         var harness = CreateHarness(format: OutputFormat.Mp3);
         using var engine = harness.Engine;
@@ -595,7 +608,11 @@ public sealed class DurableFinalizationTests : TempDirectoryTest
     [Fact]
     public async Task CrashAfterMp3IndexingBeforeJournalUpdate_DoesNotDuplicateOrLoseTheMp3()
     {
-        if (!Mp3Encoder.IsAvailable) return;
+        if (!Mp3Encoder.IsAvailable)
+        {
+            _output.WriteLine("Mp3Encoder.IsAvailable=false; codec-dependent assertions in this test were not executed.");
+            return;
+        }
 
         var harness = CreateHarness(format: OutputFormat.Mp3);
         using var engine = harness.Engine;
@@ -623,7 +640,11 @@ public sealed class DurableFinalizationTests : TempDirectoryTest
     [Fact]
     public async Task Mp3FailureDuringJournalAndHistoryOutage_KeepsBothFilesAndACommittedClaim()
     {
-        if (!Mp3Encoder.IsAvailable) return;
+        if (!Mp3Encoder.IsAvailable)
+        {
+            _output.WriteLine("Mp3Encoder.IsAvailable=false; codec-dependent assertions in this test were not executed.");
+            return;
+        }
 
         var harness = CreateHarness(readOnlyHistory: true, readOnlyJournal: true, format: OutputFormat.Mp3);
         using var engine = harness.Engine;
@@ -648,7 +669,11 @@ public sealed class DurableFinalizationTests : TempDirectoryTest
     [Fact]
     public async Task IntermediateWavCleanupFailure_KeepsBothFilesUntilARetryCanRemoveTheWav()
     {
-        if (!Mp3Encoder.IsAvailable) return;
+        if (!Mp3Encoder.IsAvailable)
+        {
+            _output.WriteLine("Mp3Encoder.IsAvailable=false; codec-dependent assertions in this test were not executed.");
+            return;
+        }
 
         var harness = CreateHarness(format: OutputFormat.Mp3);
         using var engine = harness.Engine;
@@ -696,7 +721,11 @@ public sealed class DurableFinalizationTests : TempDirectoryTest
     [Fact]
     public async Task CollisionResolvedMp3_IsReservedInTheReceiptsBeforeEncoding()
     {
-        if (!Mp3Encoder.IsAvailable) return;
+        if (!Mp3Encoder.IsAvailable)
+        {
+            _output.WriteLine("Mp3Encoder.IsAvailable=false; codec-dependent assertions in this test were not executed.");
+            return;
+        }
 
         var harness = CreateHarness(readOnlyHistory: true, format: OutputFormat.Mp3);
         using var engine = harness.Engine;
@@ -737,7 +766,11 @@ public sealed class DurableFinalizationTests : TempDirectoryTest
     [Fact]
     public async Task EncodingFailure_KeepsTheWavAndRetiresTheTransaction()
     {
-        if (!Mp3Encoder.IsAvailable) return;
+        if (!Mp3Encoder.IsAvailable)
+        {
+            _output.WriteLine("Mp3Encoder.IsAvailable=false; codec-dependent assertions in this test were not executed.");
+            return;
+        }
 
         var harness = CreateHarness(format: OutputFormat.Mp3);
         using var engine = harness.Engine;
@@ -755,7 +788,11 @@ public sealed class DurableFinalizationTests : TempDirectoryTest
     [Fact]
     public async Task PublishedMp3VerificationFailure_KeepsTheWavAndNeverIndexesTheMp3()
     {
-        if (!Mp3Encoder.IsAvailable) return;
+        if (!Mp3Encoder.IsAvailable)
+        {
+            _output.WriteLine("Mp3Encoder.IsAvailable=false; codec-dependent assertions in this test were not executed.");
+            return;
+        }
 
         var harness = CreateHarness(format: OutputFormat.Mp3);
         using var engine = harness.Engine;
@@ -773,7 +810,11 @@ public sealed class DurableFinalizationTests : TempDirectoryTest
     [Fact]
     public void ValidButUnrelatedMp3Sibling_IsRejectedByDurationAndTheWavIsIndexed()
     {
-        if (!Mp3Encoder.IsAvailable) return;
+        if (!Mp3Encoder.IsAvailable)
+        {
+            _output.WriteLine("Mp3Encoder.IsAvailable=false; codec-dependent assertions in this test were not executed.");
+            return;
+        }
 
         var harness = CreateHarness();
         var otherWav = Path.Combine(Root, "other-source.wav");

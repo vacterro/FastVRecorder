@@ -329,6 +329,8 @@ public sealed class RecordingEngine : IDisposable
                 _journal.Add(new JournalEntry
                 {
                     PartPath = _target.PartPath,
+                    TransactionId = _recordingId,
+                    Revision = 1,
                     MetaPath = _target.MetaPath,
                     FinalPath = DesiredOutputPath(_target),
                     StartedUtc = DateTime.UtcNow,
@@ -867,15 +869,19 @@ public sealed class RecordingEngine : IDisposable
             if (!Mp3Encoder.IsAvailable)
             {
                 firstError ??= "MP3 encoding is not available on this system.";
-                SetWavPublishedReceipt(segment);
-                if (AddHistory(wavPath, segment.Duration, SafeFileLength(wavPath), "WAV",
-                        "MP3 encoding is not available; the WAV was kept."))
-                {
-                    RetireJournalEntry(segment.PartPath);
-                    RetireSegmentSidecar(segment);
-                }
+                KeepWavAfterFailedConversion(segment, "MP3 encoding is not available; the WAV was kept.");
+                continue;
+            }
 
-                _completedFiles.Add(wavPath);
+            // Bind the conversion to the exact WAV payload. Without this identity the MP3 could
+            // not be proven to belong to this transaction, so no destructive cleanup is allowed.
+            var sourceWavSha256 = segment.SourceWavSha256 ??
+                AudioIdentity.TryPcmSha256(wavPath, WavHeader.HeaderLength(_targetFormat), segment.DataBytes);
+            if (sourceWavSha256 is null)
+            {
+                firstError ??= "The recorded WAV identity could not be established; the MP3 conversion was skipped.";
+                KeepWavAfterFailedConversion(segment,
+                    "MP3 conversion was skipped because the WAV content identity could not be established; the WAV was kept.");
                 continue;
             }
 
@@ -887,14 +893,19 @@ public sealed class RecordingEngine : IDisposable
 
             // The exact, collision-resolved destination must be durable BEFORE encoding starts;
             // otherwise recovery could only guess which MP3 belongs to this transaction.
-            var sidecarReserved = WriteSegmentReceipt(segment, JournalStates.Encoding, mp3Path, "MP3", wavPath);
+            var sidecarReserved = WriteSegmentReceipt(segment, JournalStates.Encoding, mp3Path, "MP3", wavPath,
+                sourceWavSha256, encodedSha256: null, out var reservedRevision);
             var journalReserved = _journal.Update(segment.PartPath, e =>
             {
+                e.TransactionId = _recordingId;
+                e.Revision = reservedRevision;
                 e.State = JournalStates.Encoding;
                 e.Format = "MP3";
                 e.FinalPath = mp3Path;
                 e.IntermediatePath = wavPath;
                 e.DurationSeconds = segment.Duration;
+                e.SourceWavSha256 = sourceWavSha256;
+                e.EncodedSha256 = null;
             });
             if (!journalReserved)
             {
@@ -909,124 +920,233 @@ public sealed class RecordingEngine : IDisposable
                 // undiscoverable after a crash. Skip the conversion and keep the WAV.
                 firstError ??= "The MP3 destination could not be reserved durably (" +
                                (_journal.LastError ?? "the recording-folder sidecar is unavailable") + ").";
-                SetWavPublishedReceipt(segment);
-                if (AddHistory(wavPath, segment.Duration, SafeFileLength(wavPath), "WAV",
-                        "MP3 conversion was skipped because its destination could not be reserved durably; the WAV was kept."))
-                {
-                    RetireJournalEntry(segment.PartPath);
-                    RetireSegmentSidecar(segment);
-                }
-
-                _completedFiles.Add(wavPath);
+                KeepWavAfterFailedConversion(segment,
+                    "MP3 conversion was skipped because its destination could not be reserved durably; the WAV was kept.");
                 continue;
             }
 
-            if (!TryEncodeMp3(wavPath, mp3Path, out var error))
+            string? temporaryPath = null;
+            string? encodedSha256;
+            string? error;
+            bool encoded;
+            if (Mp3EncodeHook is { } hook)
             {
-                firstError ??= error ?? "unknown encoder error";
-                SetWavPublishedReceipt(segment);
-                if (AddHistory(wavPath, segment.Duration, SafeFileLength(wavPath), "WAV",
-                        "MP3 encoding failed; the WAV was kept."))
+                // Deterministic test seam: the hook owns the final path, so its bytes are hashed
+                // as soon as they exist.
+                error = hook(wavPath, mp3Path, _mp3Kbps);
+                encoded = error is null;
+                encodedSha256 = encoded && File.Exists(mp3Path) ? AudioIdentity.TryFileSha256(mp3Path) : null;
+                if (encoded && encodedSha256 is null)
                 {
-                    RetireJournalEntry(segment.PartPath);
-                    RetireSegmentSidecar(segment);
+                    encoded = false;
+                    error = "The encoded MP3 identity could not be established.";
                 }
-
-                _completedFiles.Add(wavPath);
-                continue;
+            }
+            else
+            {
+                encoded = Mp3Encoder.TryEncodeToTemporary(wavPath, mp3Path, _mp3Kbps, _log,
+                    out temporaryPath, out encodedSha256, out error);
             }
 
-            CommitStage("mp3-encoded");
-
-            var expectedDuration = TimeSpan.FromSeconds(segment.Duration);
-            if (!TryVerifyMp3(mp3Path, expectedDuration, out var verifyError))
+            try
             {
-                // The encoder reported success but the published file is not verifiably this
-                // recording. Never index it and never delete the WAV on its strength.
-                firstError ??= "The published MP3 could not be verified: " + verifyError;
-                TryDeleteFile(mp3Path);
-                SetWavPublishedReceipt(segment);
-                if (AddHistory(wavPath, segment.Duration, SafeFileLength(wavPath), "WAV",
-                        "The MP3 output failed verification; the WAV was kept."))
+                if (!encoded)
                 {
-                    RetireJournalEntry(segment.PartPath);
-                    RetireSegmentSidecar(segment);
+                    firstError ??= error ?? "unknown encoder error";
+                    KeepWavAfterFailedConversion(segment, "MP3 encoding failed; the WAV was kept.");
+                    continue;
                 }
 
-                _completedFiles.Add(wavPath);
-                continue;
-            }
-
-            var mp3Size = SafeFileLength(mp3Path);
-            if (!AddHistory(mp3Path, segment.Duration, mp3Size, "MP3", note: null))
-            {
-                // MP3 publication is durable but indexing is not. Keep the WAV AND the exact MP3
-                // claim: the next launch can index the verified MP3 and only then remove the WAV.
-                firstError ??= "The MP3 was encoded but its History entry could not be persisted.";
-                MarkIncomplete("The MP3 was encoded and verified at " + mp3Path + " but could not be indexed; both the WAV and the MP3 were kept for the next launch.");
-                WriteSegmentReceipt(segment, JournalStates.Published, mp3Path, "MP3", wavPath);
+                // Persist the exact encoded-output identity BEFORE the rename. A crash after the
+                // rename then still leaves a durable expected identity for the final file.
+                WriteSegmentReceipt(segment, JournalStates.Encoding, mp3Path, "MP3", wavPath,
+                    sourceWavSha256, encodedSha256, out var encodedRevision);
                 _journal.Update(segment.PartPath, e =>
                 {
+                    e.TransactionId = _recordingId;
+                    e.Revision = encodedRevision;
+                    e.State = JournalStates.Encoding;
+                    e.Format = "MP3";
+                    e.FinalPath = mp3Path;
+                    e.IntermediatePath = wavPath;
+                    e.DurationSeconds = segment.Duration;
+                    e.SourceWavSha256 = sourceWavSha256;
+                    e.EncodedSha256 = encodedSha256;
+                });
+                CommitStage("mp3-identity");
+
+                if (temporaryPath is not null)
+                {
+                    if (!Mp3Encoder.TryPublishTemporary(temporaryPath, mp3Path, encodedSha256, out error))
+                    {
+                        // A destination appeared after reservation, or the bytes changed. Keep the
+                        // WAV and never delete a file this transaction cannot prove it owns.
+                        firstError ??= error ?? "the encoded MP3 could not be published";
+                        KeepWavAfterFailedConversion(segment,
+                            "The MP3 could not be published under its reserved name; the WAV was kept.");
+                        continue;
+                    }
+
+                    temporaryPath = null;
+                }
+
+                CommitStage("mp3-encoded");
+
+                var expectedDuration = TimeSpan.FromSeconds(segment.Duration);
+                var identityHolds = AudioIdentity.MatchesFile(mp3Path, encodedSha256);
+                if (!TryVerifyMp3(mp3Path, expectedDuration, out var verifyError) || !identityHolds)
+                {
+                    // The encoder reported success but the published file is not verifiably this
+                    // recording. Never index it and never delete the WAV on its strength.
+                    firstError ??= "The published MP3 could not be verified: " +
+                                   (verifyError ?? "its bytes do not match the recorded encoded identity");
+                    // Delete only an output that is provably this transaction's encoder output.
+                    if (identityHolds) TryDeleteFile(mp3Path);
+                    KeepWavAfterFailedConversion(segment, "The MP3 output failed verification; the WAV was kept.");
+                    continue;
+                }
+
+                var mp3Size = SafeFileLength(mp3Path);
+                if (!AddHistory(mp3Path, segment.Duration, mp3Size, "MP3", note: null))
+                {
+                    // MP3 publication is durable but indexing is not. Keep the WAV AND the exact
+                    // MP3 claim: the next launch can index the verified MP3 and only then remove
+                    // the WAV.
+                    firstError ??= "The MP3 was encoded but its History entry could not be persisted.";
+                    MarkIncomplete("The MP3 was encoded and verified at " + mp3Path + " but could not be indexed; both the WAV and the MP3 were kept for the next launch.");
+                    WriteSegmentReceipt(segment, JournalStates.Published, mp3Path, "MP3", wavPath,
+                        sourceWavSha256, encodedSha256, out var pendingRevision);
+                    _journal.Update(segment.PartPath, e =>
+                    {
+                        e.TransactionId = _recordingId;
+                        e.Revision = pendingRevision;
+                        e.State = JournalStates.Published;
+                        e.Format = "MP3";
+                        e.FinalPath = mp3Path;
+                        e.IntermediatePath = wavPath;
+                        e.DurationSeconds = segment.Duration;
+                        e.SizeBytes = mp3Size;
+                        e.SourceWavSha256 = sourceWavSha256;
+                        e.EncodedSha256 = encodedSha256;
+                    });
+                    _completedFiles.Add(mp3Path);
+                    _completedFiles.Add(wavPath);
+                    continue;
+                }
+
+                // The MP3 is verified AND indexed. Record that publication before touching the WAV.
+                CommitStage("mp3-history");
+                WriteSegmentReceipt(segment, JournalStates.Published, mp3Path, "MP3", wavPath,
+                    sourceWavSha256, encodedSha256, out var publishedRevision);
+                var journalPublished = _journal.Update(segment.PartPath, e =>
+                {
+                    e.TransactionId = _recordingId;
+                    e.Revision = publishedRevision;
                     e.State = JournalStates.Published;
                     e.Format = "MP3";
                     e.FinalPath = mp3Path;
                     e.IntermediatePath = wavPath;
                     e.DurationSeconds = segment.Duration;
                     e.SizeBytes = mp3Size;
+                    e.SourceWavSha256 = sourceWavSha256;
+                    e.EncodedSha256 = encodedSha256;
                 });
-                _completedFiles.Add(mp3Path);
-                _completedFiles.Add(wavPath);
-                continue;
-            }
+                if (!journalPublished)
+                {
+                    NoteDurability("The central journal could not record the published MP3; the sidecar and History index cover it. " + _journal.LastError);
+                }
 
-            // The MP3 is verified AND indexed. Record that publication before touching the WAV.
-            CommitStage("mp3-history");
-            WriteSegmentReceipt(segment, JournalStates.Published, mp3Path, "MP3", wavPath);
-            var journalPublished = _journal.Update(segment.PartPath, e =>
-            {
-                e.State = JournalStates.Published;
-                e.Format = "MP3";
-                e.FinalPath = mp3Path;
-                e.IntermediatePath = wavPath;
-                e.DurationSeconds = segment.Duration;
-                e.SizeBytes = mp3Size;
-            });
-            if (!journalPublished)
-            {
-                NoteDurability("The central journal could not record the published MP3; the sidecar and History index cover it. " + _journal.LastError);
-            }
+                CommitStage("mp3-indexed");
 
-            CommitStage("mp3-indexed");
+                CommitStage("wav-cleanup-before");
+                bool wavDeleted;
+                bool revalidated;
+                using (var mp3Guard = AudioIdentity.TryOpenReadGuard(mp3Path))
+                {
+                    // Revalidate the exact bytes while holding the file open: a replacement cannot
+                    // slip in between verification and the destructive WAV removal.
+                    revalidated = mp3Guard is not null &&
+                                  string.Equals(AudioIdentity.Sha256(mp3Guard), encodedSha256, StringComparison.OrdinalIgnoreCase);
+                    if (!revalidated)
+                    {
+                        firstError ??= "The verified MP3 could not be revalidated before WAV cleanup; both files were kept.";
+                        wavDeleted = false;
+                    }
+                    else
+                    {
+                        wavDeleted = TryDeleteFile(wavPath);
+                    }
+                }
 
-            CommitStage("wav-cleanup-before");
-            var wavDeleted = TryDeleteFile(wavPath);
-            CommitStage("wav-cleanup-after");
-            if (wavDeleted)
-            {
-                RemoveHistory(wavPath);
-                _completedFiles.Add(mp3Path);
-            }
-            else
-            {
-                // The intermediate WAV survived: it stays indexed and discoverable.
-                AddHistory(wavPath, segment.Duration, SafeFileLength(wavPath), "WAV",
-                    "The MP3 was created but the intermediate WAV could not be removed.");
-                _completedFiles.Add(mp3Path);
-                _completedFiles.Add(wavPath);
-                _log.Warn("The intermediate WAV could not be removed after a successful MP3 conversion: " + wavPath);
-            }
+                CommitStage("wav-cleanup-after");
+                if (wavDeleted)
+                {
+                    CommitStage("wav-deleted");
+                    var historyRemoved = RemoveHistory(wavPath);
+                    _completedFiles.Add(mp3Path);
+                    if (!historyRemoved)
+                    {
+                        // The intermediate entry still points at a deleted file. Keep the receipts
+                        // so the next launch can finish the History reconciliation.
+                        firstError ??= "The intermediate WAV was removed but its History entry could not be retired.";
+                        NoteDurability("The intermediate WAV was removed but its History entry could not be retired; the transaction receipts were kept for the next launch.");
+                        continue;
+                    }
+                }
+                else
+                {
+                    // The intermediate WAV survived: it stays indexed and discoverable.
+                    if (revalidated)
+                    {
+                        AddHistory(wavPath, segment.Duration, SafeFileLength(wavPath), "WAV",
+                            "The MP3 was created but the intermediate WAV could not be removed.");
+                    }
 
-            if (journalPublished && wavDeleted)
+                    _completedFiles.Add(mp3Path);
+                    _completedFiles.Add(wavPath);
+                    _log.Warn("The intermediate WAV was not removed after a successful MP3 conversion: " + wavPath);
+                }
+
+                if (journalPublished && wavDeleted)
+                {
+                    RetireJournalEntry(segment.PartPath);
+                    RetireSegmentSidecar(segment);
+                }
+            }
+            finally
             {
-                RetireJournalEntry(segment.PartPath);
-                RetireSegmentSidecar(segment);
+                if (temporaryPath is not null) TryDeleteFile(temporaryPath);
             }
         }
 
         return firstError;
     }
 
-    private bool WriteSegmentReceipt(SegmentInfo segment, string state, string finalPath, string format, string? intermediatePath)
+    /// <summary>
+    /// The conversion could not commit. The WAV is the recording: publish its receipt, index it and
+    /// retire the transaction only when the index write succeeded.
+    /// </summary>
+    private void KeepWavAfterFailedConversion(SegmentInfo segment, string note)
+    {
+        SetWavPublishedReceipt(segment);
+        if (AddHistory(segment.WavPath, segment.Duration, SafeFileLength(segment.WavPath), "WAV", note))
+        {
+            RetireJournalEntry(segment.PartPath);
+            RetireSegmentSidecar(segment);
+        }
+
+        _completedFiles.Add(segment.WavPath);
+    }
+
+    private bool WriteSegmentReceipt(
+        SegmentInfo segment,
+        string state,
+        string finalPath,
+        string format,
+        string? intermediatePath,
+        string? sourceWavSha256,
+        string? encodedSha256,
+        out long revision)
     {
         var metadata = RecoverySidecar.TryRead(segment.MetaPath, out var readError) ?? NewSegmentMetadata(segment);
         if (readError is not null)
@@ -1034,10 +1154,15 @@ public sealed class RecordingEngine : IDisposable
             NoteDurability("The recording sidecar could not be read; the central journal remains authoritative. " + readError);
         }
 
+        revision = AudioIdentity.NextRevision(Math.Max(metadata.Revision, FindJournalRevision(segment.PartPath)));
+        metadata.RecordingId = _recordingId;
+        metadata.Revision = revision;
         metadata.State = state;
         metadata.FinalPath = finalPath;
         metadata.OutputFormat = format;
         metadata.IntermediatePath = intermediatePath;
+        metadata.SourceWavSha256 = sourceWavSha256;
+        metadata.EncodedSha256 = encodedSha256;
         metadata.DurationSeconds = segment.Duration;
         metadata.SizeBytes = state == JournalStates.Published ? SafeFileLength(finalPath) : metadata.SizeBytes;
         metadata.CommittedAtUtc ??= DateTime.UtcNow;
@@ -1054,18 +1179,51 @@ public sealed class RecordingEngine : IDisposable
 
     private void SetWavPublishedReceipt(SegmentInfo segment)
     {
-        WriteSegmentReceipt(segment, JournalStates.Published, segment.WavPath, "WAV", null);
+        WriteSegmentReceipt(segment, JournalStates.Published, segment.WavPath, "WAV", null,
+            segment.SourceWavSha256, encodedSha256: null, out var revision);
         if (!_journal.Update(segment.PartPath, e =>
             {
+                e.TransactionId = _recordingId;
+                e.Revision = revision;
                 e.State = JournalStates.Published;
                 e.Format = "WAV";
                 e.FinalPath = segment.WavPath;
                 e.IntermediatePath = null;
                 e.DurationSeconds = segment.Duration;
                 e.SizeBytes = SafeFileLength(segment.WavPath);
+                e.SourceWavSha256 = segment.SourceWavSha256;
+                e.EncodedSha256 = null;
             }))
         {
             NoteDurability("The central journal could not record the kept WAV; the sidecar and History index cover it. " + _journal.LastError);
+        }
+    }
+
+    private long FindJournalRevision(string partPath)
+    {
+        var full = TryFullPath(partPath);
+        if (full is null) return 0;
+        foreach (var entry in _journal.Snapshot())
+        {
+            var other = TryFullPath(entry.PartPath);
+            if (other is not null && string.Equals(full, other, StringComparison.OrdinalIgnoreCase))
+            {
+                return entry.Revision;
+            }
+        }
+
+        return 0;
+    }
+
+    private static string? TryFullPath(string path)
+    {
+        try
+        {
+            return Path.GetFullPath(path);
+        }
+        catch (Exception ex) when (ex is ArgumentException or NotSupportedException or PathTooLongException)
+        {
+            return null;
         }
     }
 
@@ -1092,13 +1250,14 @@ public sealed class RecordingEngine : IDisposable
         AppVersion = typeof(RecordingEngine).Assembly.GetName().Version?.ToString() ?? "1.0.0",
     };
 
-    private void RetireSegmentSidecar(SegmentInfo segment)
+    private bool RetireSegmentSidecar(SegmentInfo segment)
     {
         var paths = new[]
         {
             segment.MetaPath,
             Path.Combine(Path.GetDirectoryName(segment.WavPath)!, segment.BaseName + "-" + _recordingId[..8] + ".recovery.json"),
         };
+        var retired = true;
         foreach (var path in paths)
         {
             try
@@ -1107,15 +1266,31 @@ public sealed class RecordingEngine : IDisposable
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
             {
+                retired = false;
                 _log.Warn("A recovery sidecar could not be retired; the next launch will reconcile it: " + path + " " + ex.Message);
             }
         }
+
+        return retired;
     }
 
-    private void RemoveHistory(string path)
+    private bool RemoveHistory(string path)
     {
-        try { _history.Remove(path); }
-        catch (Exception ex) { _log.Warn("Cannot remove the intermediate history entry: " + ex.Message); }
+        try
+        {
+            var removed = _history.TryRemove(path);
+            if (!removed)
+            {
+                _log.Warn("The intermediate History entry could not be retired yet: " + path);
+            }
+
+            return removed;
+        }
+        catch (Exception ex)
+        {
+            _log.Warn("Cannot remove the intermediate history entry: " + ex.Message);
+            return false;
+        }
     }
 
     private static long SafeFileLength(string path)
@@ -1180,6 +1355,17 @@ public sealed class RecordingEngine : IDisposable
         CommitStage("wav-completed");
         CommitStage("verified");
 
+        // The completed payload identity is established before publication. It binds the receipt
+        // to this exact recording, so a same-length replacement can never inherit the transaction.
+        var sourceWavSha256 = AudioIdentity.TryPcmSha256(
+            target.PartPath, WavHeader.HeaderLength(_targetFormat), dataBytes);
+        if (sourceWavSha256 is null)
+        {
+            NoteDurability("The completed audio payload could not be hashed; the transaction keeps structural verification only and the WAV is never deleted on inference alone.");
+        }
+
+        CommitStage("wav-hashed");
+
         var final = target.FinalPath;
         if (File.Exists(final))
         {
@@ -1190,11 +1376,16 @@ public sealed class RecordingEngine : IDisposable
         CommitStage("receipts-before");
 
         var metadata = RecoverySidecar.TryRead(target.MetaPath, out _) ?? BuildMetadata(target);
+        metadata.RecordingId = _recordingId;
         metadata.BaseName = target.BaseName;
         metadata.PartPath = target.PartPath;
         metadata.State = JournalStates.Committing;
         metadata.FinalPath = final;
         metadata.OutputFormat = "WAV";
+        metadata.SourceWavSha256 = sourceWavSha256;
+        metadata.EncodedSha256 = null;
+        metadata.Revision = AudioIdentity.NextRevision(
+            Math.Max(metadata.Revision, FindJournalRevision(target.PartPath)));
         metadata.UpdatedAtUtc = DateTime.UtcNow;
 
         // Reserve the exact final path in BOTH durable receipts BEFORE the rename. A crash
@@ -1213,8 +1404,11 @@ public sealed class RecordingEngine : IDisposable
 
         var journalReserved = _journal.Update(target.PartPath, e =>
         {
+            e.TransactionId = _recordingId;
+            e.Revision = metadata.Revision;
             e.State = JournalStates.Committing;
             e.FinalPath = final;
+            e.SourceWavSha256 = sourceWavSha256;
         });
         CommitStage("journal-committing");
 
@@ -1245,8 +1439,10 @@ public sealed class RecordingEngine : IDisposable
         var size = SafeFileLength(final);
 
         metadata.State = JournalStates.Published;
+        metadata.Revision = AudioIdentity.NextRevision(metadata.Revision);
         metadata.FinalPath = final;
         metadata.OutputFormat = "WAV";
+        metadata.SourceWavSha256 = sourceWavSha256;
         metadata.DurationSeconds = duration;
         metadata.SizeBytes = size;
         metadata.CommittedAtUtc = DateTime.UtcNow;
@@ -1260,7 +1456,9 @@ public sealed class RecordingEngine : IDisposable
         var journalPublished = _journal.Update(target.PartPath, e =>
         {
             e.State = JournalStates.Published;
+            e.Revision = metadata.Revision;
             e.FinalPath = final;
+            e.SourceWavSha256 = sourceWavSha256;
             e.DurationSeconds = duration;
             e.SizeBytes = size;
         });
@@ -1271,7 +1469,8 @@ public sealed class RecordingEngine : IDisposable
 
         CommitStage("journal-published");
 
-        _segments.Add(new SegmentInfo(target.PartPath, final, target.MetaPath, target.BaseName, duration, dataBytes));
+        _segments.Add(new SegmentInfo(
+            target.PartPath, final, target.MetaPath, target.BaseName, duration, dataBytes, sourceWavSha256));
         Interlocked.Add(ref _finalizedBytes, dataBytes);
         Interlocked.Exchange(ref _liveBytes, 0);
 
@@ -1398,17 +1597,6 @@ public sealed class RecordingEngine : IDisposable
 
     private WavStreamWriter OpenWriter(ReservedTarget target) =>
         WavStreamWriter.Adopt(target.TakeStream(), target.PartPath, _targetFormat, SegmentLimitBytesOverride ?? SegmentDataLimitBytes);
-
-    private bool TryEncodeMp3(string wavPath, string mp3Path, out string? error)
-    {
-        if (Mp3EncodeHook is { } hook)
-        {
-            error = hook(wavPath, mp3Path, _mp3Kbps);
-            return error is null;
-        }
-
-        return Mp3Encoder.TryEncode(wavPath, mp3Path, _mp3Kbps, _log, out error);
-    }
 
     private bool TryVerifyMp3(string mp3Path, TimeSpan? expectedDuration, out string? error)
     {
@@ -1750,7 +1938,14 @@ public sealed class RecordingEngine : IDisposable
         }
     }
 
-    private readonly record struct SegmentInfo(string PartPath, string WavPath, string MetaPath, string BaseName, double Duration, long DataBytes);
+    private readonly record struct SegmentInfo(
+        string PartPath,
+        string WavPath,
+        string MetaPath,
+        string BaseName,
+        double Duration,
+        long DataBytes,
+        string? SourceWavSha256);
 
     public void Dispose()
     {
