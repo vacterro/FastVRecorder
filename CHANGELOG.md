@@ -120,8 +120,11 @@ contains all of them.
 - The ATR2100x-USB is now the active default capture endpoint on this host. Real recordings through
   the production engine produced nonzero 16-bit signal (peak ≈ 0.0005, max |sample| 17–18 ambient),
   including pause/resume, explicit endpoint selection, WAV, verified MP3 (1.56 s), playback of the
-  last file and settings persistence across a reload. Device unplug/reconnect and packaged-UI
-  hotkey verification remain manual.
+  last file and settings persistence across a reload. In the packaged candidate, global `Alt+0`
+  produced a real 3.3 s WAV (316,844 bytes, max |sample| 19) and a forced termination during a
+  second recording was recovered on restart (1.51 s `_RECOVERED.wav`, one History entry, clean
+  journal, source part preserved). Device unplug/reconnect, packaged-UI pause/resume and the
+  playback hotkey remain manual.
 
 ## 0.0.5 — 2026-11-26
 
