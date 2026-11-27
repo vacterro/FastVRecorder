@@ -1,0 +1,14 @@
+{
+  "requirements": {
+    "SRC-013:R001": {
+      "actionable": true,
+      "class": "requirement",
+      "disposition": "VERIFIED",
+      "evidence": "T-21 closed with verification evidence in LOG: verify -> PASS [target: T-21] conf: high -- declared suite record PASS exit 0 (sha256 29e30884696ffd95c698a8bf9336589f58b840c63c08a76541a3120bc82add59, totals null = engine T-2240); manual run 260/260 (143 Core + 117 Integration) 0 failed 0 skipped with FVR_REQUIRE_MP3=1, Mp3Encoder.IsAvailable=True, zero early-return notes, wall 34 s; publish safety 158 passed/0 failed/2 skipped on Windows PowerS",
+      "text": "Complete remaining audio identity, receipt reconciliation and cleanup defects (Waves A-I)",
+      "verification": "the Work this request created reached its own verification gate; see the T-21 VERIFY cycle in .saipen/LOG.md",
+      "work": "T-21"
+    }
+  },
+  "schema_version": 1
+}

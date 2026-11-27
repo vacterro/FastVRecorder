@@ -1,0 +1,29 @@
+{
+  "op_id": "scope-3ad7bbf73d744083ae2fca9103116ba9",
+  "paths": {
+    "CHANGELOG.md": "a24587f7019d1b7ba10413469bf8383361bf27d0fb158e50935443435a8e2240",
+    "docs/ACCEPTANCE.md": "56e0a17dde9829c7d34a2455aef3a5db5d21b1feba6013b281f71701827445c9",
+    "src/FastVRecorder.Core/Files/FileNamer.cs": "f3bdf74ebe25b0b52d5ae52644e8904caf4244050b32ee1cfc51158fbecf7a91",
+    "src/FastVRecorder.Core/History/HistoryStore.cs": "8c27c92ac541d64b2cda250b72ab2fbe05dc0c94c731515bca16874873879887",
+    "src/FastVRecorder.Core/Recovery/AudioIdentity.cs": "905c3a874c333f5fe78fa270c979b50de2ac19c91638124f5fc8b214346c7752",
+    "src/FastVRecorder.Core/Recovery/RecordingJournal.cs": "ab3f5369141383a17e340f05f7d1e32657dde300c419434542485f5eceeef19f",
+    "src/FastVRecorder.Core/Recovery/RecoveryMetadata.cs": "684e8c2942ac4a49e818c99899f42fa26511fdd9e9c909a12bafed3c9319c29b",
+    "src/FastVRecorder.Infrastructure/Audio/Mp3Encoder.cs": "9d7389fd0d64a19dc82dddf656de1e13aa0567f7131408e3d5e3c8e12a600ed8",
+    "src/FastVRecorder.Infrastructure/Recording/RecordingEngine.cs": "9272e58a793b6a3d068af1f1312079547478003f11ca312879a9226089a0542e",
+    "src/FastVRecorder.Infrastructure/Recovery/RecoveryService.cs": "4c233c2ba161f158d563f5018224ce9786a41945cf913281f2e88a67d928bda8",
+    "tests/FastVRecorder.Core.Tests/JournalResidualSafetyTests.cs": "ca31520bcb1bb61f2fa14645781452086ed5daa7ca69c3e5df5ef2a05b143e16",
+    "tests/FastVRecorder.Core.Tests/TransactionNamingContractTests.cs": "203ba63c0a59a8693c25aa6bab3f80b2db292a2add8cfd0a7ed44bd789a0480a",
+    "tests/FastVRecorder.Integration.Tests/CodecAvailabilityTests.cs": "ff6c52f7b69f2fd4d879d08464e10d8586f5dd3da0393ce3ae3097f3b98b5a2a",
+    "tests/FastVRecorder.Integration.Tests/DurableFinalizationTests.cs": "8d9a9fe7024db6871774c3318bf7acb3d7071dd5ab8f56ab85b852eba0376a90",
+    "tests/FastVRecorder.Integration.Tests/Mp3EncoderTests.cs": "7e61fc6e786237cd4edeeff7cce34e04bd3aa2df39e5c0939ddbb5ec1741f23d",
+    "tests/FastVRecorder.Integration.Tests/RecordingEngineTests.cs": "379d32066db763776b106bd44dc4fa2d2790b891d7daa87de790353aefff97dc",
+    "tests/FastVRecorder.Integration.Tests/TransactionReceiptConvergenceTests.cs": "586ce6613e45496a53ec9dfb43e16ee7ca878f1e78c6f9cf68e04622bdd8b949"
+  },
+  "project_identity": "v:\\___vac\\__k\\__code\\_py\\_fastvrecorder",
+  "project_lineage": "lineage-259f15286ad243239aa52a2616060cea",
+  "recorded_at": "2026-11-27T07:48:48Z",
+  "schema_version": 2,
+  "source_head": "8d9fe586ee9e25448f3bea12715487e378481f74",
+  "source_tree_fingerprint": "git-delta-v1:c66baf69a8306f3b95dfc7badb5f72b088f8de8408e933efadc4d149721a1195",
+  "ticket": "T-21"
+}

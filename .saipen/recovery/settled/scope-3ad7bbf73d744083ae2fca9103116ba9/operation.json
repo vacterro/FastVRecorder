@@ -1,0 +1,47 @@
+{
+  "op_id": "scope-3ad7bbf73d744083ae2fca9103116ba9",
+  "operation": "scope",
+  "created_at": "2026-11-27T07:48:49Z",
+  "agent": "saipen",
+  "project_identity": "v:\\___vac\\__k\\__code\\_py\\_fastvrecorder",
+  "project_lineage": "lineage-259f15286ad243239aa52a2616060cea",
+  "semantic_payload_hash": "d73a2f5e45f74f85",
+  "preconditions": {
+    ".saipen/STATE.md": "722462dd766d156e",
+    ".saipen/LOG.md": "8b6bb490201d19b9"
+  },
+  "read_preconditions": {
+    ".saipen/BOARD.md": "8a5ddf2ba6128f9f",
+    ".saipen/logs": "tree-missing-v1",
+    ".": "source-identity-v1:f4805e688cca72d12fd40ea531306e6aca4134c6a09c8b1764f109d76d034a36"
+  },
+  "verification_policy": "core_fast",
+  "status": "COMMITTED",
+  "progress_index": 3,
+  "targets": [
+    {
+      "path": ".saipen/LOG.md",
+      "role": "log",
+      "action": "write",
+      "before_hash": "8b6bb490201d19b9",
+      "after_hash": "7982855ba9ace6ed",
+      "applied": true
+    },
+    {
+      "path": ".saipen/STATE.md",
+      "role": "state",
+      "action": "write",
+      "before_hash": "722462dd766d156e",
+      "after_hash": "b62ea1f4418b4ac9",
+      "applied": true
+    },
+    {
+      "path": ".saipen/kitchen/release_scope/T-21.json",
+      "role": "report",
+      "action": "write",
+      "before_hash": "",
+      "after_hash": "615ec284d760ad31",
+      "applied": true
+    }
+  ]
+}

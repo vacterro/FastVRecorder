@@ -1,0 +1,14 @@
+{
+  "clauses": {
+    "SRC-013:R001": {
+      "actionable": true,
+      "class": "requirement",
+      "text": "Complete remaining audio identity, receipt reconciliation and cleanup defects (Waves A-I)"
+    }
+  },
+  "derived_at": "2026-11-27T07:47:36Z",
+  "derived_from": "SRC-013",
+  "interpretation_revision": 1,
+  "schema_version": 1,
+  "source_sha256": "5fb0f5a2e68f358a4b19c92b98b2fcd88d37e40b457f90915c6499a17eb6c2ee"
+}

@@ -36,3 +36,5 @@
 {"at": "2026-11-26T23:44:44Z", "event_id": "finish-7dd49c8e4364435f946a0e127fab764f", "key": "T-19:finish-7dd49c8e4364435f946a0e127fab764f", "schema": 1, "state": "done", "ticket": "T-19"}
 {"at": "2026-11-27T01:52:18Z", "event_id": "finish-2fa8940b9a1540099a7fb4c8075229c7", "key": "T-20:finish-2fa8940b9a1540099a7fb4c8075229c7", "schema": 1, "state": "pending", "ticket": "T-20"}
 {"at": "2026-11-27T01:52:18Z", "event_id": "finish-2fa8940b9a1540099a7fb4c8075229c7", "key": "T-20:finish-2fa8940b9a1540099a7fb4c8075229c7", "schema": 1, "state": "done", "ticket": "T-20"}
+{"at": "2026-11-27T07:48:59Z", "event_id": "finish-aec89b29641240088d1705f70607d596", "key": "T-21:finish-aec89b29641240088d1705f70607d596", "schema": 1, "state": "pending", "ticket": "T-21"}
+{"at": "2026-11-27T07:49:00Z", "event_id": "finish-aec89b29641240088d1705f70607d596", "key": "T-21:finish-aec89b29641240088d1705f70607d596", "schema": 1, "state": "done", "ticket": "T-21"}

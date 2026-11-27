@@ -1,0 +1,42 @@
+{
+  "op_id": "source-link-edddb194b7a2a528",
+  "operation": "source.link",
+  "created_at": "2026-11-27T05:51:01Z",
+  "agent": "saipen",
+  "project_identity": "v:\\___vac\\__k\\__code\\_py\\_fastvrecorder",
+  "project_lineage": "lineage-259f15286ad243239aa52a2616060cea",
+  "semantic_payload_hash": "e9a170ff97977f4b",
+  "preconditions": {
+    ".saipen/intake/active/SRC-013.meta.json": "49a8edda095e7f30",
+    ".saipen/intake/index.json": "2be05f382e4a16c8"
+  },
+  "read_preconditions": {
+    ".saipen/BOARD.md": "040288cf8ad776d2",
+    ".saipen/intake/active/SRC-013.md": "5fb0f5a2e68f358a"
+  },
+  "verification_policy": "core_fast",
+  "status": "COMMITTED",
+  "progress_index": 2,
+  "targets": [
+    {
+      "path": ".saipen/intake/active/SRC-013.meta.json",
+      "role": "generic",
+      "action": "write",
+      "before_hash": "49a8edda095e7f30",
+      "after_hash": "67cd466a66b6f5ed",
+      "applied": true
+    },
+    {
+      "path": ".saipen/intake/index.json",
+      "role": "generic",
+      "action": "write",
+      "before_hash": "2be05f382e4a16c8",
+      "after_hash": "ada9cc8825aefc7b",
+      "applied": true
+    }
+  ],
+  "receipt_metadata": {
+    "receipt": "SRC-013",
+    "work": "T-21"
+  }
+}
