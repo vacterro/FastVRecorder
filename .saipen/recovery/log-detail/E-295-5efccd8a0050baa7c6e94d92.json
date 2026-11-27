@@ -1,0 +1,19 @@
+{
+  "event_id": "E-295",
+  "externalization_event": {
+    "operation_id": "checkpoint-23e3a155e58e446f8ad366d405d6861d",
+    "reason": "new LOG event exceeds the live cap; canonical detail externalization"
+  },
+  "lossless": true,
+  "metadata_path": ".saipen/recovery/log-detail/E-295-5efccd8a0050baa7c6e94d92.json",
+  "operation": "log_event_externalization",
+  "original_event_bytes": 1733,
+  "original_event_path": ".saipen/recovery/log-detail/E-295-5efccd8a0050baa7c6e94d92.LOG.md",
+  "original_event_sha256": "5efccd8a0050baa7c6e94d92313c4afe90592e987b79b719ec283507b2c654c9",
+  "project_identity": "v:\\___vac\\__k\\__code\\_py\\_fastvrecorder",
+  "project_lineage": "lineage-259f15286ad243239aa52a2616060cea",
+  "schema_version": 1,
+  "source": ".saipen/LOG.md",
+  "status": "COMMITTED",
+  "ticket_id": null
+}

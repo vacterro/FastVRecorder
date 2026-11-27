@@ -293,3 +293,4 @@
 - 27.11.26 07:48 [E-292] [parent: E-291] [T-21] [agent: saipen] [op: transition-51850d2cc31e449f9f598460364ffbf3] RUN: transition to SHIP -- local candidate closure; source/tag push and public release remain pending operator/engine authority (T-14 external)
 - 27.11.26 07:48 [E-293] [parent: E-292] [T-21] [agent: saipen] [op: scope-3ad7bbf73d744083ae2fca9103116ba9] DEC: release scope recorded -- 17 path(s) bound to 8d9fe586ee9e
 - 27.11.26 07:48 [E-294] [parent: E-293] [T-21] [agent: saipen] [op: finish-aec89b29641240088d1705f70607d596] DEC: ticket finished via SAIOPS -- completion (from SHIP); publication_state pending; release route: saipen cohort ship <C-###> (a released batch names this ticket, flipping the state to published)
+- 27.11.26 07:56 [E-295] [parent: E-294] [agent: saipen] [op: checkpoint-23e3a155e58e446f8ad366d405d6861d] RUN: detail_ref: .saipen/recovery/log-detail/E-295-5efccd8a0050baa7c6e94d92.json
