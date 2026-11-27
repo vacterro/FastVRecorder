@@ -63,6 +63,12 @@ public sealed class RecordingCompletedEventArgs : EventArgs
     /// <summary>Non-null when the save succeeded but data may be incomplete (overflow, device loss).</summary>
     public string? Note { get; init; }
 
+    /// <summary>
+    /// Non-null when a persistence layer degraded (journal/sidecar/index) even though the audio
+    /// itself may be saved. The UI surfaces this instead of relying on the log alone.
+    /// </summary>
+    public string? DurabilityNotice { get; init; }
+
     public required string SessionId { get; init; }
 
     public required RecordingOutcome Outcome { get; init; }

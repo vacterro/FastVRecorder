@@ -66,6 +66,63 @@ contains all of them.
 - `Package.ps1` rejects manifest entries that name runtime data, journals, partial/recovered files
   or lock files even when a damaged/external manifest lists them.
 
+### Journal persistence safety (second 0.0.6 candidate)
+- `RecordingJournal` now has the same explicit read-state model as History: missing, readable,
+  backup-recovered, unreadable primary, malformed primary and malformed backup are distinct and
+  reported (`LoadState`, `LoadDetail`, `CanSave`, `LastSaveState`). An unreadable primary is never
+  collapsed into an empty journal and is never overwritten while it cannot be read.
+- The loaded document generation is tracked by SHA-256. Every save re-reads the primary; a newer
+  valid document is merged transaction-by-transaction, untouched receipts keep the newer on-disk
+  state, and a stale mutation whose target was changed or retired by another process is refused
+  with `RefusedConflict` instead of silently resolving it.
+- Malformed primaries are preserved as `active-recordings.json.corrupt`, a valid backup is never
+  rotated behind a malformed primary, and failed `Add`/`Update`/`Remove` calls keep their pending
+  mutation (including remove tombstones) so a retry after access returns still commits.
+
+### Durable beside-the-audio transaction
+- The existing `.recovery.json` sidecar is now a real transaction receipt with recording identity,
+  exact intended/final/intermediate paths, format, duration, size and explicit
+  `recording`/`committing`/`encoding`/`published` states. It is written before the rename and is no
+  longer deleted merely because the rename succeeded.
+- A WAV/MP3 segment retires its journal entry and sidecar only after the History write succeeded.
+  If both central documents are unavailable, the sidecar alone makes the completed recording
+  discoverable on the next launch. A verified collision-resolved name is recorded before the
+  rename, never guessed from a sibling filename.
+- If no durable receipt can name the reserved final path, the verified audio is left as the
+  discoverable `.wav.part` instead of being renamed into an unreceipted name.
+- Receipt degradation is surfaced in `RecordingCompletedEventArgs.DurabilityNotice` and as a UI
+  banner, not only in the log. A History write failure marks the save `PartialSaved` instead of
+  claiming full success.
+- Recovery scans beside-the-audio receipts as an independent source, prioritizes the exact
+  recorded path, verifies the audio, and is idempotent across repeated runs. A bounded scan keeps
+  a persisted lexicographic watermark (`config/recovery-scan.json`) so a tree larger than one pass
+  advances instead of revisiting the same first batch.
+
+### MP3 transaction identity
+- The exact, collision-resolved MP3 destination is reserved in both receipts before encoding.
+- Recovery accepts an MP3 only after Media Foundation decoding and a plausible duration check
+  against the recorded source; a positive-length file, an unrelated MP3 or an unavailable decoder
+  falls back to the verified WAV. The WAV is never deleted on the strength of an unverified MP3,
+  and the intermediate WAV stays indexed until the MP3 is verified and indexed.
+- An MP3 that exists but cannot be indexed keeps both files and both receipts for the next launch;
+  encoding/verification failure retires the MP3 claim only after the kept WAV is indexed.
+
+### Crash matrix and tests
+- The existing `DurableFinalizationTests` suite now covers WAV completion, structural
+  verification, both receipt reservations, before/after rename, published receipts, History
+  persistence, MP3 reservation/encoding/indexing, intermediate-WAV cleanup, segment rotation and
+  deferred writer finalization. Restart semantics reconstruct the stores and recovery services.
+- A new `FastVRecorder.CrashHarness` child process terminates itself immediately after the rename,
+  and the test recovers the exact committed file from the real on-disk crash footprint.
+- Suite: 213 xUnit tests (125 Core + 88 Integration), plus `Test-PublishSafety.ps1`.
+
+### Physical hardware (0.0.6 candidate)
+- The ATR2100x-USB is now the active default capture endpoint on this host. Real recordings through
+  the production engine produced nonzero 16-bit signal (peak ≈ 0.0005, max |sample| 17–18 ambient),
+  including pause/resume, explicit endpoint selection, WAV, verified MP3 (1.56 s), playback of the
+  last file and settings persistence across a reload. Device unplug/reconnect and packaged-UI
+  hotkey verification remain manual.
+
 ## 0.0.5 — 2026-11-26
 
 Final stabilization pass (SAIHANDOFF-4): recovery ownership, durable indexing, receipt identity,

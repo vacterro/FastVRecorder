@@ -24,6 +24,7 @@ public sealed class PortableRoot
     public string HistoryPath => Path.Combine(ConfigDir, "history.json");
     public string CountersPath => Path.Combine(ConfigDir, "counters.json");
     public string JournalPath => Path.Combine(ConfigDir, "active-recordings.json");
+    public string RecoveryScanCursorPath => Path.Combine(ConfigDir, "recovery-scan.json");
     public string LogPath => Path.Combine(ConfigDir, "logs", "fastvrecorder.log");
     public string MediaDir => Path.Combine(Root, "media");
     public string ThemesDir => Path.Combine(Root, "themes");

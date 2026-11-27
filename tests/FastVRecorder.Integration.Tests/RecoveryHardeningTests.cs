@@ -486,6 +486,32 @@ public sealed class RecoveryHardeningTests : TempDirectoryTest
         }
     }
 
+    [Fact]
+    public void BoundedRecoveryAdvancesAcrossRunsInsteadOfRevisitingTheSameBatch()
+    {
+        var harness = CreateHarness();
+        foreach (var stem in new[] { "progress-a", "progress-b", "progress-c" })
+        {
+            var part = CreatePartial(harness.Folder, stem, 4800, out var metaPath);
+            harness.Journal.Add(new JournalEntry { PartPath = part, MetaPath = metaPath, StartedUtc = DateTime.UtcNow });
+        }
+
+        var service = new RecoveryService(harness.Paths, harness.Journal, harness.History, NullLog.Instance, () => harness.Settings)
+        {
+            MaxCandidatesOverride = 1,
+        };
+
+        var perRun = new List<int>();
+        for (var run = 0; run < 3; run++)
+        {
+            perRun.Add(service.RecoverAll().Recovered.Count);
+        }
+
+        Assert.Equal(new[] { 1, 1, 1 }, perRun);
+        Assert.Equal(3, Directory.GetFiles(harness.Folder, "*_RECOVERED.wav").Length);
+        Assert.True(File.Exists(harness.Paths.RecoveryScanCursorPath));
+    }
+
     private sealed class ShortReadStream : Stream
     {
         private readonly byte[] _data;

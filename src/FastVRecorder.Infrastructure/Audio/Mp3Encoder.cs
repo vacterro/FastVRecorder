@@ -120,6 +120,57 @@ public static class Mp3Encoder
         }
     }
 
+    /// <summary>
+    /// Verifies that an existing file is a decodable MP3 whose duration is plausible for the
+    /// recorded source. Recovery must never adopt a positive-length file merely because it exists.
+    /// </summary>
+    public static bool TryVerifyMp3(string mp3Path, TimeSpan? expectedDuration, out TimeSpan duration, out string? error)
+    {
+        duration = TimeSpan.Zero;
+        error = null;
+        try
+        {
+            var info = new FileInfo(mp3Path);
+            if (!info.Exists || info.Length < 512)
+            {
+                error = "The MP3 file is missing or too small to be a real recording.";
+                return false;
+            }
+
+            MediaFoundationApi.Startup();
+            using var reader = new MediaFoundationReader(mp3Path);
+            duration = reader.TotalTime;
+            if (duration <= TimeSpan.Zero)
+            {
+                error = "The MP3 has no decodable duration.";
+                return false;
+            }
+
+            if (expectedDuration is { } expected && expected > TimeSpan.Zero)
+            {
+                var tolerance = TimeSpan.FromSeconds(Math.Max(2.0, expected.TotalSeconds * 0.1));
+                if (Math.Abs((duration - expected).TotalSeconds) > tolerance.TotalSeconds)
+                {
+                    error = $"The MP3 duration {duration} is not plausible for the recorded {expected} source.";
+                    return false;
+                }
+            }
+
+            return true;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or FormatException or InvalidDataException or NotSupportedException)
+        {
+            error = "The MP3 cannot be decoded: " + ex.Message;
+            return false;
+        }
+        catch (Exception ex)
+        {
+            // Media Foundation unavailable or refused: the file cannot be claimed as verified.
+            error = "MP3 verification is unavailable: " + ex.Message;
+            return false;
+        }
+    }
+
     private static void TryDelete(string path)
     {
         try

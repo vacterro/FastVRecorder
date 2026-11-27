@@ -17,6 +17,7 @@
 
   <ItemGroup>
     <InternalsVisibleTo Include="FastVRecorder.Integration.Tests" />
+    <InternalsVisibleTo Include="FastVRecorder.CrashHarness" />
   </ItemGroup>
 
 </Project>

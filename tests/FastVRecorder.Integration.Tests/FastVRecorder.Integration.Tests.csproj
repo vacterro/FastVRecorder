@@ -18,6 +18,8 @@
   <ItemGroup>
     <ProjectReference Include="..\..\src\FastVRecorder.Core\FastVRecorder.Core.csproj" />
     <ProjectReference Include="..\..\src\FastVRecorder.Infrastructure\FastVRecorder.Infrastructure.csproj" />
+    <!-- Build ordering only: the crash harness is launched as a separate process. -->
+    <ProjectReference Include="..\FastVRecorder.CrashHarness\FastVRecorder.CrashHarness.csproj" ReferenceOutputAssembly="false" />
   </ItemGroup>
 
 </Project>

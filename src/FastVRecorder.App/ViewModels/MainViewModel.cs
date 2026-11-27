@@ -616,6 +616,13 @@ public sealed class MainViewModel : ObservableObject
             ShowBanner(_loc["Msg.SavedTo"] + e.FilePath, "success");
         }
 
+        if (!string.IsNullOrWhiteSpace(e.DurabilityNotice))
+        {
+            // Recovery metadata degraded even when the audio itself was saved; the log alone is
+            // not a sufficient surface for this.
+            ShowBanner(e.DurabilityNotice, "warning");
+        }
+
         if (success)
         {
             if (_settings.Notifications.SoundsEnabled && _settings.Notifications.PlayDone)

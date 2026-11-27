@@ -6,6 +6,7 @@ using FastVRecorder.Core.Files;
 using FastVRecorder.Core.History;
 using FastVRecorder.Core.Recovery;
 using FastVRecorder.Core.Settings;
+using FastVRecorder.Infrastructure.Audio;
 using NAudio.Wave;
 
 namespace FastVRecorder.Infrastructure.Recovery;
@@ -48,12 +49,17 @@ public sealed class RecoveryService
     private readonly ILog _log;
     private readonly Func<AppSettings> _settings;
     private readonly Func<string, bool>? _isActivePart;
+    private readonly Func<string, TimeSpan?, bool>? _verifyMp3;
     private readonly object _runLock = new();
+
+    /// <summary>Test seam: shrink the per-pass candidate window to prove scan progress.</summary>
+    internal int? MaxCandidatesOverride;
 
     // Recovery is a startup housekeeping task, not a filesystem crawler: bound both dimensions
     // so a malformed tree or a redirected ancestor cannot stall the launch.
     private const int MaxScannedFolders = 2000;
     private const int MaxRecoveryCandidates = 10000;
+    private const int MaxCatalogEntries = MaxRecoveryCandidates * 10;
 
     public RecoveryService(
         PortableRoot paths,
@@ -61,7 +67,8 @@ public sealed class RecoveryService
         HistoryStore history,
         ILog log,
         Func<AppSettings> settings,
-        Func<string, bool>? isActivePart = null)
+        Func<string, bool>? isActivePart = null,
+        Func<string, TimeSpan?, bool>? verifyMp3 = null)
     {
         _paths = paths;
         _journal = journal;
@@ -69,6 +76,7 @@ public sealed class RecoveryService
         _log = log;
         _settings = settings;
         _isActivePart = isActivePart;
+        _verifyMp3 = verifyMp3;
     }
 
     public RecoveryReport RecoverAll(CancellationToken cancellationToken = default, bool retryUnrecoverable = false)
@@ -79,10 +87,12 @@ public sealed class RecoveryService
         {
             var report = new RecoveryReport();
             var candidates = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            var sidecarCandidates = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             var roots = EnumerateFolders().Select(SafeFullPath).Where(p => p is not null).Select(p => p!).ToList();
-            if (!string.IsNullOrWhiteSpace(_journal.LoadError))
+            if (!_journal.CanSave || !string.IsNullOrWhiteSpace(_journal.LoadDetail))
             {
-                _log.Warn("The recording journal could not be read; folder scanning is the only recovery source: " + _journal.LoadError);
+                _log.Warn("The recording journal is degraded; folder scanning and recording-folder receipts are the remaining recovery sources: " +
+                          (_journal.LoadDetail ?? _journal.LastError));
             }
 
             ReconcilePublishedEntries(report, roots);
@@ -129,43 +139,130 @@ public sealed class RecoveryService
 
             foreach (var folder in roots.Where(Directory.Exists))
             {
-                if (candidates.Count >= MaxRecoveryCandidates) break;
-                ScanFolder(folder, candidates);
+                if (candidates.Count + sidecarCandidates.Count >= MaxCatalogEntries) break;
+                ScanFolder(folder, candidates, sidecarCandidates);
+            }
+
+            // A bounded pass must still make progress across launches. The persisted watermark
+            // selects the next lexicographic window; once the end is reached the window wraps, so
+            // inconclusive items and newly appeared low-sorted names are retried too.
+            var cursor = RecoveryScanCursor.Load(_paths.RecoveryScanCursorPath);
+            var catalog = candidates.Concat(sidecarCandidates)
+                .Distinct(StringComparer.OrdinalIgnoreCase)
+                .OrderBy(p => p, StringComparer.OrdinalIgnoreCase)
+                .ToList();
+            var start = 0;
+            if (catalog.Count > 0 && !string.IsNullOrWhiteSpace(cursor.After))
+            {
+                var next = catalog.FindIndex(p => string.Compare(p, cursor.After, StringComparison.OrdinalIgnoreCase) > 0);
+                start = next < 0 ? 0 : next;
+            }
+
+            var maxCandidates = MaxCandidatesOverride is > 0 ? MaxCandidatesOverride.Value : MaxRecoveryCandidates;
+            var batch = new List<string>();
+            for (var i = 0; i < catalog.Count && batch.Count < maxCandidates; i++)
+            {
+                batch.Add(catalog[(start + i) % catalog.Count]);
+            }
+
+            if (catalog.Count > maxCandidates)
+            {
+                _log.Info($"Recovery is bounded to {maxCandidates} of {catalog.Count} candidates this pass; the scan resumes at the next window on the next launch.");
+            }
+
+            var batchSet = new HashSet<string>(batch, StringComparer.OrdinalIgnoreCase);
+            candidates.RemoveWhere(p => !batchSet.Contains(p));
+            sidecarCandidates.RemoveWhere(p => !batchSet.Contains(p));
+
+            var conclusions = new List<(string Path, bool Conclusive)>();
+            foreach (var active in candidates.Where(p => _isActivePart?.Invoke(p) == true))
+            {
+                // Owned by a recording that is still running: retry on a later pass.
+                conclusions.Add((active, false));
             }
 
             // Group by the directory that recovery would publish into. A cross-session exclusive
             // lease on that directory serializes every coordinator sharing the folder, including
             // a second portable installation and another Windows session.
-            var work = candidates
+            var partWork = candidates
                 .Where(p => _isActivePart?.Invoke(p) != true)
                 .Select(p => (Part: p, Directory: TryGetDirectory(p)))
                 .Where(x => x.Directory is not null)
                 .OrderBy(x => x.Part, StringComparer.OrdinalIgnoreCase)
-                .GroupBy(x => x.Directory!, StringComparer.OrdinalIgnoreCase);
+                .GroupBy(x => x.Directory!, StringComparer.OrdinalIgnoreCase)
+                .ToDictionary(g => g.Key, g => g.Select(x => x.Part).ToList(), StringComparer.OrdinalIgnoreCase);
 
-            foreach (var folder in work)
+            var sidecarWork = sidecarCandidates
+                .Select(p => (Path: p, Directory: TryGetDirectory(p)))
+                .Where(x => x.Directory is not null)
+                .OrderBy(x => x.Path, StringComparer.OrdinalIgnoreCase)
+                .GroupBy(x => x.Directory!, StringComparer.OrdinalIgnoreCase)
+                .ToDictionary(g => g.Key, g => g.Select(x => x.Path).ToList(), StringComparer.OrdinalIgnoreCase);
+
+            var directories = partWork.Keys.Concat(sidecarWork.Keys).Distinct(StringComparer.OrdinalIgnoreCase)
+                .OrderBy(x => x, StringComparer.OrdinalIgnoreCase);
+
+            foreach (var directory in directories)
             {
                 if (cancellationToken.IsCancellationRequested) break;
-                using var lease = TryAcquireFolderLease(folder.Key, out var leaseError);
+                using var lease = TryAcquireFolderLease(directory, out var leaseError);
                 if (lease is null)
                 {
-                    var message = "Recovery for " + folder.Key + " was skipped: exclusive folder ownership could not be acquired. " + leaseError;
+                    var message = "Recovery for " + directory + " was skipped: exclusive folder ownership could not be acquired. " + leaseError;
                     _log.Error(message);
-                    foreach (var item in folder)
+                    if (partWork.TryGetValue(directory, out var skippedParts))
                     {
-                        report.Failed.Add(new RecoveryFailure { Path = item.Part, Error = message });
+                        foreach (var item in skippedParts)
+                        {
+                            conclusions.Add((item, false));
+                            report.Failed.Add(new RecoveryFailure { Path = item, Error = message });
+                        }
+                    }
+
+                    if (sidecarWork.TryGetValue(directory, out var skippedSidecars))
+                    {
+                        foreach (var item in skippedSidecars)
+                        {
+                            conclusions.Add((item, false));
+                        }
                     }
 
                     continue;
                 }
 
-                foreach (var item in folder)
+                if (sidecarWork.TryGetValue(directory, out var sidecars))
+                {
+                    foreach (var sidecar in sidecars)
+                    {
+                        if (cancellationToken.IsCancellationRequested) break;
+                        if (!File.Exists(sidecar))
+                        {
+                            conclusions.Add((sidecar, true));
+                            continue;
+                        }
+
+                        try
+                        {
+                            conclusions.Add((sidecar, ReconcileSidecar(sidecar, report, roots)));
+                        }
+                        catch (Exception ex)
+                        {
+                            _log.Error("Reconciling a recording-folder receipt failed for " + sidecar, ex);
+                            report.Failed.Add(new RecoveryFailure { Path = sidecar, Error = ex.Message });
+                            conclusions.Add((sidecar, false));
+                        }
+                    }
+                }
+
+                if (!partWork.TryGetValue(directory, out var parts)) continue;
+
+                foreach (var part in parts)
                 {
                     if (cancellationToken.IsCancellationRequested) break;
-                    var part = item.Part;
                     if (_isActivePart?.Invoke(part) == true)
                     {
                         // A recording that started before the scan finished owns this part.
+                        conclusions.Add((part, false));
                         continue;
                     }
 
@@ -177,6 +274,7 @@ public sealed class RecoveryService
                             Path = part,
                             Error = "The partial file is a link/reparse point; recovery will not follow it.",
                         });
+                        conclusions.Add((part, true));
                         continue;
                     }
 
@@ -199,6 +297,7 @@ public sealed class RecoveryService
                             });
                         }
 
+                        conclusions.Add((part, false));
                         continue;
                     }
 
@@ -220,6 +319,7 @@ public sealed class RecoveryService
                                 });
                             }
 
+                            conclusions.Add((part, !File.Exists(part)));
                             continue;
                         }
 
@@ -227,13 +327,45 @@ public sealed class RecoveryService
                         if (recovered is not null)
                         {
                             report.Recovered.Add(recovered);
+                            conclusions.Add((part, true));
+                        }
+                        else
+                        {
+                            // A permanent receipt or a vanished part is conclusive; a transient
+                            // I/O or ownership problem must be retried on the next pass.
+                            var basePath = part.EndsWith(FileNamer.PartSuffix, StringComparison.OrdinalIgnoreCase)
+                                ? part[..^FileNamer.PartSuffix.Length]
+                                : part;
+                            conclusions.Add((part,
+                                !File.Exists(part) ||
+                                File.Exists(basePath + ".unrecoverable.json") ||
+                                HasDurablyIndexedRecovery(part, basePath)));
                         }
                     }
                     catch (Exception ex)
                     {
                         _log.Error("Recovery failed for " + part, ex);
                         report.Failed.Add(new RecoveryFailure { Path = part, Error = ex.Message });
+                        conclusions.Add((part, false));
                     }
+                }
+            }
+
+            if (!cancellationToken.IsCancellationRequested && batch.Count > 0)
+            {
+                var conclusive = new HashSet<string>(
+                    conclusions.Where(c => c.Conclusive).Select(c => c.Path),
+                    StringComparer.OrdinalIgnoreCase);
+                var allConclusive = batch.All(conclusive.Contains);
+                if (allConclusive)
+                {
+                    cursor.Save(batch.OrderBy(p => p, StringComparer.OrdinalIgnoreCase).Last());
+                }
+                else
+                {
+                    // Keep the previous watermark so the same window (and its live writers or
+                    // unreadable volumes) is retried; later windows are not skipped silently.
+                    _log.Info("Recovery left the scan watermark unchanged because at least one candidate must be retried.");
                 }
             }
 
@@ -304,7 +436,8 @@ public sealed class RecoveryService
     /// <summary>
     /// Reconciles journal receipts left between the audio rename and the durable History index.
     /// They are the only authority for the committed name; the file is still verified before it
-    /// is adopted, and the receipt is retired only after the index write succeeds.
+    /// is adopted, an MP3 is accepted only after decoding and duration verification, and the
+    /// receipt is retired only after the index write succeeds and intermediate cleanup is decided.
     /// </summary>
     private void ReconcilePublishedEntries(RecoveryReport report, IReadOnlyList<string> roots)
     {
@@ -313,6 +446,14 @@ public sealed class RecoveryService
             if (string.Equals(entry.State, JournalStates.Recording, StringComparison.OrdinalIgnoreCase)) continue;
             if (_isActivePart?.Invoke(entry.PartPath) == true) continue;
             if (string.IsNullOrWhiteSpace(entry.FinalPath)) continue;
+
+            if (!IsPartPath(entry.PartPath))
+            {
+                // The journal is app-owned, but a damaged entry must not turn an arbitrary file
+                // into a published recording.
+                _log.Warn("A published journal entry does not name a .wav.part transaction: " + entry.PartPath);
+                continue;
+            }
 
             string finalPath;
             try { finalPath = Path.GetFullPath(entry.FinalPath); }
@@ -328,14 +469,12 @@ public sealed class RecoveryService
                 continue;
             }
 
-            var partDirectory = TryGetDirectory(entry.PartPath);
-            var finalDirectory = TryGetDirectory(finalPath);
-            if (partDirectory is null || finalDirectory is null ||
-                !string.Equals(partDirectory, finalDirectory, StringComparison.OrdinalIgnoreCase))
+            if (!IsDerivedOutputOf(entry.PartPath, finalPath))
             {
-                // Recovery only publishes next to its source. A receipt that names a file in a
-                // different directory is not trusted to index an arbitrary recording.
-                _log.Warn("A published journal entry does not name a sibling of its partial file: " + finalPath);
+                // Recovery only publishes next to its source and only under a name derived from
+                // the reserved recording. A receipt that names another directory or an unrelated
+                // file is not trusted to index an arbitrary recording.
+                _log.Warn("A published journal entry names an unrelated output: " + finalPath);
                 continue;
             }
 
@@ -345,34 +484,28 @@ public sealed class RecoveryService
                 continue;
             }
 
-            string candidate;
-            string format;
-            double duration;
-            long size;
-            var mp3Path = Path.ChangeExtension(finalPath, ".mp3");
-            if (string.Equals(entry.Format, "MP3", StringComparison.OrdinalIgnoreCase) &&
-                File.Exists(mp3Path) && !IsReparsePoint(mp3Path) && TryGetFileLength(mp3Path) is > 0)
+            if (!TryResolvePublishedCandidate(
+                    entry.PartPath,
+                    entry.FinalPath,
+                    entry.IntermediatePath,
+                    entry.DurationSeconds,
+                    out var candidate,
+                    out var format,
+                    out var duration,
+                    out var size))
             {
-                candidate = mp3Path;
-                format = "MP3";
-                duration = entry.DurationSeconds ?? 0;
-                size = TryGetFileLength(mp3Path) ?? 0;
-            }
-            else if (File.Exists(finalPath) && TryVerifyCommittedWav(finalPath, out var wavDuration, out var wavSize))
-            {
-                candidate = finalPath;
-                format = "WAV";
-                duration = entry.DurationSeconds ?? wavDuration;
-                size = wavSize;
-            }
-            else
-            {
-                if (!File.Exists(entry.PartPath))
+                if (File.Exists(entry.PartPath))
                 {
-                    _log.Warn("A published journal entry points at no existing audio; the receipt is kept: " + entry.PartPath);
+                    // If the part still exists, the normal scan finalizes or recovers it.
+                    continue;
                 }
 
-                // If the part still exists, the normal scan finalizes or recovers it.
+                _log.Warn("A published journal entry points at no verifiable audio; the receipt is kept: " + entry.PartPath);
+                report.Failed.Add(new RecoveryFailure
+                {
+                    Path = entry.PartPath,
+                    Error = "A published recording receipt names no verifiable audio; it was kept so a reconnected volume can be retried.",
+                });
                 continue;
             }
 
@@ -380,11 +513,363 @@ public sealed class RecoveryService
             if (EnsureIndexed(candidate, entry.PartPath, created, duration, size, format,
                     "Reconciled after an interrupted finalization.", report))
             {
+                CleanupIntermediateAfterVerifiedMp3(entry.IntermediatePath, candidate, format, entry.DurationSeconds,
+                    entry.PartPath, report);
                 if (!_journal.Remove(entry.PartPath))
                 {
                     _log.Warn("A reconciled journal receipt could not be retired: " + _journal.LastError);
                 }
+
+                if (IsSidecarOfTransaction(entry.PartPath, entry.MetaPath))
+                {
+                    TryRetireSidecar(entry.MetaPath);
+                }
             }
+        }
+    }
+
+    /// <summary>
+    /// A published transaction resolves to exactly one verified candidate. The receipt's explicit
+    /// paths are used; nothing is guessed from a sibling file name. An MP3 must decode and its
+    /// duration must be plausible for the recorded source. The intermediate WAV is the fallback
+    /// while the MP3 is missing, malformed, unrelated or unverifiable.
+    /// </summary>
+    private bool TryResolvePublishedCandidate(
+        string partPath,
+        string? finalPath,
+        string? intermediatePath,
+        double? recordedDurationSeconds,
+        out string candidate,
+        out string format,
+        out double duration,
+        out long size)
+    {
+        candidate = string.Empty;
+        format = string.Empty;
+        duration = 0;
+        size = 0;
+
+        var expected = recordedDurationSeconds is > 0
+            ? TimeSpan.FromSeconds(recordedDurationSeconds.Value)
+            : (TimeSpan?)null;
+
+        if (!string.IsNullOrWhiteSpace(finalPath) && IsDerivedOutputOf(partPath, finalPath!))
+        {
+            if (Path.GetExtension(finalPath!).Equals(".mp3", StringComparison.OrdinalIgnoreCase) &&
+                File.Exists(finalPath) && !IsReparsePoint(finalPath!) &&
+                Mp3IsVerified(finalPath!, expected, out var mp3Duration))
+            {
+                candidate = finalPath!;
+                format = "MP3";
+                duration = recordedDurationSeconds ?? mp3Duration.TotalSeconds;
+                size = TryGetFileLength(finalPath!) ?? 0;
+                return true;
+            }
+
+            if (Path.GetExtension(finalPath!).Equals(".wav", StringComparison.OrdinalIgnoreCase) &&
+                File.Exists(finalPath) && TryVerifyCommittedWav(finalPath!, out var wavDuration, out var wavSize))
+            {
+                candidate = finalPath!;
+                format = "WAV";
+                duration = recordedDurationSeconds ?? wavDuration;
+                size = wavSize;
+                return true;
+            }
+        }
+
+        if (!string.IsNullOrWhiteSpace(intermediatePath) && IsDerivedOutputOf(partPath, intermediatePath!) &&
+            Path.GetExtension(intermediatePath!).Equals(".wav", StringComparison.OrdinalIgnoreCase) &&
+            File.Exists(intermediatePath) && TryVerifyCommittedWav(intermediatePath!, out var intermediateDuration, out var intermediateSize))
+        {
+            candidate = intermediatePath!;
+            format = "WAV";
+            duration = recordedDurationSeconds ?? intermediateDuration;
+            size = intermediateSize;
+            return true;
+        }
+
+        return false;
+    }
+
+    private bool Mp3IsVerified(string path, TimeSpan? expected, out TimeSpan duration)
+    {
+        if (_verifyMp3 is { } verifier)
+        {
+            var ok = verifier(path, expected);
+            duration = expected ?? TimeSpan.Zero;
+            if (ok && duration <= TimeSpan.Zero)
+            {
+                // A test/pluggable verifier that cannot report a duration still proves decodability.
+                duration = TimeSpan.FromMilliseconds(1);
+            }
+
+            return ok;
+        }
+
+        return Mp3Encoder.TryVerifyMp3(path, expected, out duration, out _);
+    }
+
+    /// <summary>
+    /// After a verified MP3 has been indexed, the explicit intermediate WAV recorded by the
+    /// transaction may be removed. The WAV is never deleted on the strength of an unverified MP3;
+    /// if deletion fails it stays indexed and discoverable.
+    /// </summary>
+    private void CleanupIntermediateAfterVerifiedMp3(
+        string? intermediatePath,
+        string candidate,
+        string candidateFormat,
+        double? recordedDurationSeconds,
+        string partPath,
+        RecoveryReport report)
+    {
+        if (!string.Equals(candidateFormat, "MP3", StringComparison.OrdinalIgnoreCase)) return;
+        if (string.IsNullOrWhiteSpace(intermediatePath)) return;
+        if (!IsDerivedOutputOf(partPath, intermediatePath!)) return;
+        if (string.Equals(Path.GetFullPath(intermediatePath!), Path.GetFullPath(candidate), StringComparison.OrdinalIgnoreCase)) return;
+        if (!File.Exists(intermediatePath)) return;
+        if (!TryVerifyCommittedWav(intermediatePath!, out _, out var wavSize))
+        {
+            // Do not touch a WAV that cannot be proven to be the intermediate of this recording.
+            return;
+        }
+
+        try
+        {
+            File.Delete(intermediatePath!);
+            _history.Remove(intermediatePath!);
+            _log.Info("Removed the intermediate WAV after the verified MP3 was indexed: " + intermediatePath);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            if (!_history.Snapshot().Any(e => string.Equals(e.Path, intermediatePath, StringComparison.OrdinalIgnoreCase)))
+            {
+                _history.TryAdd(new HistoryEntry
+                {
+                    Path = intermediatePath!,
+                    CreatedLocal = DateTime.Now,
+                    DurationSeconds = recordedDurationSeconds ?? 0,
+                    SizeBytes = wavSize,
+                    Format = "WAV",
+                    Recovered = true,
+                    Note = "The MP3 was created but the intermediate WAV could not be removed.",
+                });
+            }
+
+            report.Failed.Add(new RecoveryFailure
+            {
+                Path = intermediatePath!,
+                Error = "The verified MP3 was indexed, but the intermediate WAV could not be removed; both files were kept.",
+            });
+            _log.Warn("The intermediate WAV could not be removed after the MP3 was indexed: " + ex.Message);
+        }
+    }
+
+    /// <summary>
+    /// Reconciles a beside-the-audio transaction receipt when the central journal or History index
+    /// is unavailable. Only an app-created completed claim is considered, its explicit final path
+    /// must be a derived sibling of the part transaction, and the audio is verified before it is
+    /// indexed. The receipt is retired only after the index write and cleanup decision.
+    /// </summary>
+    private bool ReconcileSidecar(string sidecarPath, RecoveryReport report, IReadOnlyList<string> roots)
+    {
+        var metadata = RecoverySidecar.TryRead(sidecarPath, out var readError);
+        if (metadata is null)
+        {
+            if (!string.IsNullOrWhiteSpace(readError))
+            {
+                // A malformed sidecar cannot become valid by retrying, but its bytes are user
+                // evidence: keep it and move on instead of blocking the scan watermark forever.
+                _log.Warn("A recording-folder receipt is malformed; it was kept: " + sidecarPath + " " + readError);
+                return true;
+            }
+
+            return false;
+        }
+
+        if (!RecoverySidecar.IsCompletedClaim(metadata)) return true;
+        if (!IsPartPath(metadata.PartPath)) return true;
+        if (!IsSidecarOfTransaction(metadata.PartPath, sidecarPath))
+        {
+            _log.Warn("A recording-folder receipt is not named for its part transaction; it was kept: " + sidecarPath);
+            return true;
+        }
+
+        if (_isActivePart?.Invoke(metadata.PartPath) == true) return false;
+
+        string partPath;
+        string finalPath;
+        try
+        {
+            partPath = Path.GetFullPath(metadata.PartPath);
+            finalPath = Path.GetFullPath(metadata.FinalPath!);
+        }
+        catch (Exception ex) when (ex is ArgumentException or NotSupportedException or PathTooLongException)
+        {
+            _log.Warn("A recording-folder receipt has an invalid path: " + sidecarPath);
+            return true;
+        }
+
+        if (File.Exists(partPath))
+        {
+            // The part still exists: the rename never completed, and the ordinary part scan owns
+            // finalizing or recovering it. Do not publish a second copy from the receipt. The
+            // part itself decides scan conclusiveness, so this receipt does not freeze progress.
+            return true;
+        }
+
+        var sidecarDirectory = TryGetDirectory(sidecarPath);
+        var partDirectory = TryGetDirectory(partPath);
+        if (sidecarDirectory is null || partDirectory is null ||
+            !string.Equals(sidecarDirectory, partDirectory, StringComparison.OrdinalIgnoreCase))
+        {
+            _log.Warn("A recording-folder receipt is not stored beside its part transaction: " + sidecarPath);
+            return true;
+        }
+
+        if (HasRedirectedAncestor(roots, finalPath) || IsReparsePoint(finalPath))
+        {
+            _log.Warn("A recording-folder receipt names a redirected or linked output; it was kept: " + finalPath);
+            return true;
+        }
+
+        if (!IsDerivedOutputOf(partPath, finalPath))
+        {
+            _log.Warn("A recording-folder receipt names an unrelated output; it was kept: " + finalPath);
+            return true;
+        }
+
+        if (!TryResolvePublishedCandidate(
+                partPath,
+                metadata.FinalPath,
+                metadata.IntermediatePath,
+                metadata.DurationSeconds,
+                out var candidate,
+                out var format,
+                out var duration,
+                out var size))
+        {
+            if (File.Exists(finalPath) ||
+                (!string.IsNullOrWhiteSpace(metadata.IntermediatePath) && File.Exists(metadata.IntermediatePath)))
+            {
+                var error = "A recording-folder receipt names audio that could not be verified (wrong format, undecodable, unrelated or implausible duration); it was kept.";
+                _log.Warn(error + " " + sidecarPath);
+                report.Failed.Add(new RecoveryFailure { Path = metadata.PartPath, Error = error });
+                return true;
+            }
+
+            // Nothing exists yet (or a disconnected volume): keep the receipt for a later run and
+            // do not advance the watermark past it.
+            return false;
+        }
+
+        var created = metadata.StartedAtUtc == default
+            ? File.GetCreationTime(candidate)
+            : metadata.StartedAtUtc.ToLocalTime();
+        if (!EnsureIndexed(candidate, metadata.PartPath, created, duration, size, format,
+                "Reconciled from the recording-folder transaction receipt.", report))
+        {
+            return false;
+        }
+
+        CleanupIntermediateAfterVerifiedMp3(metadata.IntermediatePath, candidate, format, metadata.DurationSeconds,
+            metadata.PartPath, report);
+
+        if (!_journal.Remove(metadata.PartPath))
+        {
+            _log.Warn("A reconciled recording-folder receipt could not retire its journal entry: " + _journal.LastError);
+        }
+
+        TryDelete(sidecarPath);
+        return true;
+    }
+
+    private static bool IsPartPath(string path) =>
+        !string.IsNullOrWhiteSpace(path) &&
+        path.EndsWith(FileNamer.PartSuffix, StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>
+    /// True only for the app-owned sidecar names reserved for this exact transaction: the
+    /// canonical `<base>.wav.recovery.json` or the unique fallback `<base>-<id>.recovery.json`.
+    /// A damaged journal must not be able to retire an unrelated file.
+    /// </summary>
+    private static bool IsSidecarOfTransaction(string partPath, string? sidecarPath)
+    {
+        if (string.IsNullOrWhiteSpace(sidecarPath)) return false;
+        if (!sidecarPath.EndsWith(FileNamer.MetaSuffix, StringComparison.OrdinalIgnoreCase)) return false;
+        try
+        {
+            var partFull = Path.GetFullPath(partPath);
+            var sidecarFull = Path.GetFullPath(sidecarPath);
+            if (!string.Equals(Path.GetDirectoryName(partFull), Path.GetDirectoryName(sidecarFull), StringComparison.OrdinalIgnoreCase))
+            {
+                return false;
+            }
+
+            var partName = Path.GetFileName(partFull);
+            var baseStem = partName[..^FileNamer.PartSuffix.Length];
+            if (baseStem.EndsWith(".wav", StringComparison.OrdinalIgnoreCase))
+            {
+                baseStem = baseStem[..^4];
+            }
+
+            var sidecarName = Path.GetFileName(sidecarFull);
+            if (string.Equals(sidecarName, baseStem + ".wav" + FileNamer.MetaSuffix, StringComparison.OrdinalIgnoreCase))
+            {
+                return true;
+            }
+
+            var fallbackPrefix = baseStem + "-";
+            return sidecarName.StartsWith(fallbackPrefix, StringComparison.OrdinalIgnoreCase) &&
+                   sidecarName.Length == fallbackPrefix.Length + 8 + FileNamer.MetaSuffix.Length;
+        }
+        catch (Exception ex) when (ex is ArgumentException or NotSupportedException or PathTooLongException)
+        {
+            return false;
+        }
+    }
+
+    /// <summary>
+    /// True when <paramref name="output"/> is in the same directory as the part transaction and
+    /// its base name is derived from the reserved recording name (collision suffixes included).
+    /// </summary>
+    private static bool IsDerivedOutputOf(string partPath, string output)
+    {
+        try
+        {
+            if (!IsPartPath(partPath)) return false;
+            var partFull = Path.GetFullPath(partPath);
+            var outputFull = Path.GetFullPath(output);
+            var extension = Path.GetExtension(outputFull);
+            if (!extension.Equals(".wav", StringComparison.OrdinalIgnoreCase) &&
+                !extension.Equals(".mp3", StringComparison.OrdinalIgnoreCase))
+            {
+                return false;
+            }
+
+            if (!string.Equals(Path.GetDirectoryName(partFull), Path.GetDirectoryName(outputFull), StringComparison.OrdinalIgnoreCase))
+            {
+                return false;
+            }
+
+            var partName = Path.GetFileName(partFull);
+            var baseStem = partName[..^FileNamer.PartSuffix.Length];
+            if (baseStem.EndsWith(".wav", StringComparison.OrdinalIgnoreCase))
+            {
+                baseStem = baseStem[..^4];
+            }
+
+            if (string.IsNullOrWhiteSpace(baseStem)) return false;
+            var outputStem = Path.GetFileNameWithoutExtension(outputFull);
+            if (string.Equals(outputStem, baseStem, StringComparison.OrdinalIgnoreCase)) return true;
+
+            // Collision resolution appends `_001`, `_002`, ... to the reserved base name.
+            if (!outputStem.StartsWith(baseStem + "_", StringComparison.OrdinalIgnoreCase)) return false;
+            var suffix = outputStem[(baseStem.Length + 1)..];
+            return suffix.Length >= 3 && suffix.All(char.IsAsciiDigit);
+        }
+        catch (Exception ex) when (ex is ArgumentException or NotSupportedException or PathTooLongException)
+        {
+            return false;
         }
     }
 
@@ -502,7 +987,7 @@ public sealed class RecoveryService
         return folders.Where(Directory.Exists).Distinct(StringComparer.OrdinalIgnoreCase);
     }
 
-    private void ScanFolder(string root, HashSet<string> candidates)
+    private void ScanFolder(string root, HashSet<string> candidates, HashSet<string> sidecarCandidates)
     {
         // The configured root itself is a redirect boundary: a junction used as the recording
         // folder must be an explicit configuration choice, but recovery still must not write
@@ -517,7 +1002,8 @@ public sealed class RecoveryService
         var queue = new Queue<(string Path, int Depth)>();
         queue.Enqueue((root, 0));
         var visited = 0;
-        while (queue.Count > 0 && visited < MaxScannedFolders && candidates.Count < MaxRecoveryCandidates)
+        while (queue.Count > 0 && visited < MaxScannedFolders &&
+               candidates.Count + sidecarCandidates.Count < MaxCatalogEntries)
         {
             var (folder, depth) = queue.Dequeue();
             visited++;
@@ -525,13 +1011,24 @@ public sealed class RecoveryService
             {
                 foreach (var file in Directory.EnumerateFiles(folder, "*.wav.part", SearchOption.TopDirectoryOnly))
                 {
-                    if (candidates.Count >= MaxRecoveryCandidates)
+                    if (candidates.Count + sidecarCandidates.Count >= MaxCatalogEntries)
                     {
-                        _log.Warn("Recovery scan stopped after " + MaxRecoveryCandidates + " candidates; the remainder is retried on the next launch.");
+                        _log.Warn("Recovery catalog stopped after " + MaxCatalogEntries + " entries; the remainder is picked up on a later launch.");
                         break;
                     }
 
                     candidates.Add(file);
+                }
+
+                foreach (var sidecar in Directory.EnumerateFiles(folder, "*.recovery.json", SearchOption.TopDirectoryOnly))
+                {
+                    if (candidates.Count + sidecarCandidates.Count >= MaxCatalogEntries)
+                    {
+                        _log.Warn("Recovery catalog stopped after " + MaxCatalogEntries + " entries; the remainder is picked up on a later launch.");
+                        break;
+                    }
+
+                    sidecarCandidates.Add(sidecar);
                 }
 
                 if (depth < 4)
@@ -670,7 +1167,7 @@ public sealed class RecoveryService
                 _log.Debug("Partial already recovered: " + partPath);
                 if (EnsureIndexed(marker.RecoveredPath!, partPath, created, dataBytes, format, report))
                 {
-                    _journal.Remove(partPath);
+                    if (_journal.Remove(partPath)) TryRetireSidecar(metaPath);
                 }
 
                 // The source produced a verified recovered output; any earlier failure receipt
@@ -688,7 +1185,7 @@ public sealed class RecoveryService
         {
             if (EnsureIndexed(metadata.RecoveredPath, partPath, created, dataBytes, format, report))
             {
-                _journal.Remove(partPath);
+                if (_journal.Remove(partPath)) TryRetireSidecar(metaPath);
             }
 
             TryDelete(unrecoverableMarker);
@@ -857,7 +1354,7 @@ public sealed class RecoveryService
 
         if (indexed && (markerWritten || metaWritten))
         {
-            _journal.Remove(partPath);
+            if (_journal.Remove(partPath)) TryRetireSidecar(metaPath);
         }
         else
         {
@@ -885,6 +1382,23 @@ public sealed class RecoveryService
             SizeBytes = size,
             Format = "WAV",
         };
+    }
+
+    /// <summary>
+    /// True when a part already has a verified recovered output that this process durably
+    /// indexed. Used only for bounded-scan progress: a merely present marker is not enough, and
+    /// a History store that could not save keeps the candidate retryable.
+    /// </summary>
+    private bool HasDurablyIndexedRecovery(string partPath, string basePath)
+    {
+        if (!_history.CanSave || _history.LastSaveError is not null) return false;
+        var directory = Path.GetDirectoryName(partPath);
+        if (directory is null) return false;
+        var stem = Path.GetFileName(basePath);
+        var claimed = TryReadMarker(basePath + ".recovered")?.RecoveredPath
+                      ?? TryReadMetadata(basePath + FileNamer.MetaSuffix)?.RecoveredPath;
+        if (!IsExistingCanonicalOutput(claimed, directory, stem)) return false;
+        return _history.Snapshot().Any(e => string.Equals(e.Path, claimed, StringComparison.OrdinalIgnoreCase));
     }
 
     private bool EnsureIndexed(
@@ -919,9 +1433,9 @@ public sealed class RecoveryService
     {
         if (_history.Snapshot().Any(e => string.Equals(e.Path, outputPath, StringComparison.OrdinalIgnoreCase)))
         {
-            // The entry may exist only in memory after a failed save; retry the write before
-            // closing the recovery transaction.
-            return _history.LastSaveError is null || _history.TrySave();
+            // The entry may exist only in memory (a failed save, a read-only store, or a backup
+            // load). Always force a durable write before the receipt is retired.
+            return _history.TrySave();
         }
 
         var entry = new HistoryEntry
@@ -1457,5 +1971,16 @@ public sealed class RecoveryService
         {
             // Best effort.
         }
+    }
+
+    /// <summary>
+    /// Retires a recording-folder transaction receipt only after the transaction is durably
+    /// reconciled. Headerless/stray files are never touched.
+    /// </summary>
+    private void TryRetireSidecar(string? sidecarPath)
+    {
+        if (string.IsNullOrWhiteSpace(sidecarPath)) return;
+        if (!sidecarPath.EndsWith(FileNamer.MetaSuffix, StringComparison.OrdinalIgnoreCase)) return;
+        TryDelete(sidecarPath);
     }
 }
