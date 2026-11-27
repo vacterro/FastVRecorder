@@ -53,7 +53,7 @@ All notable changes to FastVRecorder are recorded here.
   unreadable backup refuses writes instead of rotating that generation away.
 
 ### Verification
-- 258 xUnit tests (143 Core + 115 Integration), 0 failed, 0 skipped. The suite records
+- 260 xUnit tests (143 Core + 117 Integration), 0 failed, 0 skipped. The suite records
   `Mp3Encoder.IsAvailable=True` and reports zero conditional early-return notes when run with
   `FVR_REQUIRE_MP3=1`, so codec-dependent assertions actually executed.
 - Publish safety: 158 passed, 0 failed, 2 skipped on Windows PowerShell 5.1 and PowerShell 7.

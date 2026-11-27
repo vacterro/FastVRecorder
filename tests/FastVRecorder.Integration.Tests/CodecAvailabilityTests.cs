@@ -21,7 +21,7 @@ public sealed class CodecAvailabilityTests
     {
         var available = Mp3Encoder.IsAvailable;
         _output.WriteLine("Mp3Encoder.IsAvailable=" + available);
-        _output.WriteLine("Conditional codec sites: 31 tests return early when Media Foundation is absent.");
+        _output.WriteLine("Conditional codec sites: 32 tests return early when Media Foundation is absent.");
         if (string.Equals(Environment.GetEnvironmentVariable("FVR_REQUIRE_MP3"), "1", StringComparison.Ordinal))
         {
             Assert.True(available, "FVR_REQUIRE_MP3=1 requires the Windows Media Foundation MP3 encoder.");
