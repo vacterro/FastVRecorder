@@ -1,0 +1,32 @@
+{
+  "op_id": "scope-7893d41fe12b421d9a9d7ea6d3da4192",
+  "paths": {
+    "CHANGELOG.md": "5429564edfe8d642463923e36860959dfa0c26a64214855c479de120ee44fb23",
+    "FastVRecorder.sln": "79d43a37ef4f8853351fd05df82e2284689390b2bc84bd11f2b85c8600409d66",
+    "docs/ACCEPTANCE.md": "c8191ef303456500d127d0fc528aa8ac02cf845647b6b7058fc4c59bdc20195e",
+    "src/FastVRecorder.App/ViewModels/MainViewModel.cs": "b4709e6ef3312836f87576a652bcf5e90c6a0c774bee52e1e68305514fc54c42",
+    "src/FastVRecorder.Core/Files/DocumentFile.cs": "02b8d3ca81fc44bcce4093d5fb80e7775f07c2426c01881fe8a79545786ee94b",
+    "src/FastVRecorder.Core/Recovery/RecordingJournal.cs": "50127fdffc22c019acebc4956635451ccd7b37ed6dcf22bc68c7a2675147468c",
+    "src/FastVRecorder.Core/Recovery/RecoveryMetadata.cs": "c10bea687d54fc4cf2dd671e6f5dbc56f5c772fe5e77dd68bc54ac7989d9aabd",
+    "src/FastVRecorder.Core/Settings/PortableRoot.cs": "5fb2a6bdf8414cf2fbd463a61d7ba9f27d851fc84ee87a1df2ff9abb6ed5d413",
+    "src/FastVRecorder.Infrastructure/Audio/Mp3Encoder.cs": "9343ced1fc1d1bd7d11e4f2577bd64c175aee916e53ce75881ef2931ad265422",
+    "src/FastVRecorder.Infrastructure/FastVRecorder.Infrastructure.csproj": "e84313af46298b90e3330c7a0327139c635c983058101b2ac8d240b6d887a395",
+    "src/FastVRecorder.Infrastructure/Recording/RecordingEngine.cs": "a1c963c772c90fec198dab35b44a2a70f08a897645a300419de61e76e9f59bc7",
+    "src/FastVRecorder.Infrastructure/Recording/RecordingState.cs": "aa06753c7e094e5fb0b7679827eb17b713387cad967d40fcc50d4248564ab08f",
+    "src/FastVRecorder.Infrastructure/Recovery/RecoveryScanCursor.cs": "b5857c7179809c2074bddaaddf976afa1163b9ca025421f4319a40b85276b73b",
+    "src/FastVRecorder.Infrastructure/Recovery/RecoveryService.cs": "81aa8f8027f90fcc9991656e29786665db8166ddf65b516250897ba01284fbb8",
+    "tests/FastVRecorder.Core.Tests/JournalPersistenceSafetyTests.cs": "2c6c457c7b6e7a52f4bb55347428741a6099b71106e5380f488cf504b09e9a61",
+    "tests/FastVRecorder.CrashHarness/FastVRecorder.CrashHarness.csproj": "dbe4c424c83c42785dca64e831e9842e87f89eff54f88c0ea34b086fd19fee14",
+    "tests/FastVRecorder.CrashHarness/Program.cs": "f3ca494e0f00abd7d4375a4e2198f07357bf016492d774cb86d8b659575bb35a",
+    "tests/FastVRecorder.Integration.Tests/DurableFinalizationTests.cs": "16fd78eb10f77220d5c520624025ece707becc8df6e13345d1e515213ee5227d",
+    "tests/FastVRecorder.Integration.Tests/FastVRecorder.Integration.Tests.csproj": "70987912587d3f0eb86b18d434c95a7dbaad8cc780ba0ff6d0a4037eec412ae1",
+    "tests/FastVRecorder.Integration.Tests/RecoveryHardeningTests.cs": "b0f244158721c193ac3d36879324d4c6cc56ba91ba00437cb717cc87ef0ed5a8"
+  },
+  "project_identity": "v:\\___vac\\__k\\__code\\_py\\_fastvrecorder",
+  "project_lineage": "lineage-259f15286ad243239aa52a2616060cea",
+  "recorded_at": "2026-11-27T01:51:39Z",
+  "schema_version": 2,
+  "source_head": "1d707b3fe685f254cdba972edb03b66706081a17",
+  "source_tree_fingerprint": "git-delta-v1:c66baf69a8306f3b95dfc7badb5f72b088f8de8408e933efadc4d149721a1195",
+  "ticket": "T-20"
+}

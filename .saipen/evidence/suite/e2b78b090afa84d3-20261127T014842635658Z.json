@@ -1,0 +1,29 @@
+{
+  "schema": 1,
+  "kind": "saipen-suite-record",
+  "command": [
+    "C:/Users/vac34/.dotnet/dotnet.exe",
+    "test",
+    "FastVRecorder.sln",
+    "-c",
+    "Release",
+    "--nologo",
+    "--json"
+  ],
+  "command_sha256": "e2b78b090afa84d3f76e595a57d7db4ca2d94fb69524b52018a58a119aa0dc93",
+  "status": "FAIL",
+  "exit_code": 1,
+  "totals": null,
+  "duration_s": 0.2,
+  "timeout_s": 3600,
+  "subject_before": "git:ebf23d11e17f4b2ba58c0b05f58faa399a063824abac381a18f0a0fbb1ead2bb",
+  "subject": "git:ebf23d11e17f4b2ba58c0b05f58faa399a063824abac381a18f0a0fbb1ead2bb",
+  "stdout_tail": "MSBUILD : error MSB1001: Unknown switch.\n    Full command line: 'C:\\Users\\vac34\\.dotnet\\sdk\\10.0.404\\MSBuild.exe -maxcpucount --verbosity:m -tlp:default=auto --property:VSTestNoLogo=true --property:Configuration=Release --property:NuGetInteractive=false --property:VSTestArtifactsProcessingMode=collect --property:VSTestSessionCorrelationId=32924_3b341662-0db3-436d-938d-a02bf7b30bf1 --restoreProperty:VSTestNoLogo=true --restoreProperty:Configuration=Release --restoreProperty:NuGetInteractive=false --restoreProperty:VSTestArtifactsProcessingMode=collect --restoreProperty:VSTestSessionCorrelationId=32924_3b341662-0db3-436d-938d-a02bf7b30bf1 --restoreProperty:EnableDefaultCompileItems=false --restoreProperty:EnableDefaultEmbeddedResourceItems=false --restoreProperty:EnableDefaultNoneItems=false --target:VSTest --nologo -nodereuse:false FastVRecorder.sln --json -restore -distributedlogger:Microsoft.DotNet.Cli.Commands.MSBuild.MSBuildLogger,C:\\Users\\vac34\\.dotnet\\sdk\\10.0.404\\dotnet.dll*Microsoft.DotNet.Cli.Commands.MSBuild.MSBuildForwardingLogger,C:\\Users\\vac34\\.dotnet\\sdk\\10.0.404\\dotnet.dll'\n  Switches appended by response files:\nSwitch: --json\n\nFor switch syntax, type \"MSBuild -help\"\n",
+  "stderr_tail": "",
+  "tree_changed_during_run": false,
+  "finished_utc": "2026-11-27T01:48:42Z",
+  "verdict": "FAIL",
+  "problems": [
+    "exit code 1"
+  ]
+}

@@ -1,0 +1,14 @@
+{
+  "clauses": {
+    "SRC-012:R001": {
+      "actionable": true,
+      "class": "requirement",
+      "text": "Finish transactional-integrity defects: journal persistence safety, finalization sidecar, MP3 identity, crash matrix, packaging evidence"
+    }
+  },
+  "derived_at": "2026-11-27T01:52:05Z",
+  "derived_from": "SRC-012",
+  "interpretation_revision": 1,
+  "schema_version": 1,
+  "source_sha256": "a3f630ebeb691842b24d83c9e2e814ba4c30649e9218c48278affd6ac2194d44"
+}

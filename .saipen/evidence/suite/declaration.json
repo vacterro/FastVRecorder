@@ -2,14 +2,14 @@
   "schema": 1,
   "kind": "saipen-suite-declaration",
   "command": [
-    "dotnet",
+    "C:/Users/vac34/.dotnet/dotnet.exe",
     "test",
     "FastVRecorder.sln",
     "-c",
     "Release",
     "--nologo"
   ],
-  "command_sha256": "38938d6bee75da85b0874a9cdca43756e5a6d84b526b91067511cc103695b70a",
+  "command_sha256": "b64cc10e4b92984d3ee225cb7f7b75bcff916b07299fd20a1b0ab96342d430b1",
   "timeout_s": 3600,
-  "declared_utc": "2026-11-26T05:03:36Z"
+  "declared_utc": "2026-11-27T01:48:53Z"
 }

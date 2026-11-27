@@ -1,0 +1,26 @@
+{
+  "schema": 1,
+  "kind": "saipen-suite-record",
+  "command": [
+    "C:/Users/vac34/.dotnet/dotnet.exe",
+    "test",
+    "FastVRecorder.sln",
+    "-c",
+    "Release",
+    "--nologo"
+  ],
+  "command_sha256": "b64cc10e4b92984d3ee225cb7f7b75bcff916b07299fd20a1b0ab96342d430b1",
+  "status": "PASS",
+  "exit_code": 0,
+  "totals": null,
+  "duration_s": 16.0,
+  "timeout_s": 3600,
+  "subject_before": "git:ebf23d11e17f4b2ba58c0b05f58faa399a063824abac381a18f0a0fbb1ead2bb",
+  "subject": "git:ebf23d11e17f4b2ba58c0b05f58faa399a063824abac381a18f0a0fbb1ead2bb",
+  "stdout_tail": "  Determining projects to restore...\n  Restored V:\\___VAC\\__K\\__CODE\\_PY\\_FastVRecorder\\src\\FastVRecorder.Core\\FastVRecorder.Core.csproj (in 252 ms).\n  Restored V:\\___VAC\\__K\\__CODE\\_PY\\_FastVRecorder\\src\\FastVRecorder.Infrastructure\\FastVRecorder.Infrastructure.csproj (in 252 ms).\n  Restored V:\\___VAC\\__K\\__CODE\\_PY\\_FastVRecorder\\src\\FastVRecorder.App\\FastVRecorder.App.csproj (in 252 ms).\n  3 of 6 projects are up-to-date for restore.\n  FastVRecorder.Core -> V:\\___VAC\\__K\\__CODE\\_PY\\_FastVRecorder\\src\\FastVRecorder.Core\\bin\\Release\\net10.0\\FastVRecorder.Core.dll\n  FastVRecorder.Core.Tests -> V:\\___VAC\\__K\\__CODE\\_PY\\_FastVRecorder\\tests\\FastVRecorder.Core.Tests\\bin\\Release\\net10.0\\FastVRecorder.Core.Tests.dll\nTest run for V:\\___VAC\\__K\\__CODE\\_PY\\_FastVRecorder\\tests\\FastVRecorder.Core.Tests\\bin\\Release\\net10.0\\FastVRecorder.Core.Tests.dll (.NETCoreApp,Version=v10.0)\nA total of 1 test files matched the specified pattern.\n  FastVRecorder.Infrastructure -> V:\\___VAC\\__K\\__CODE\\_PY\\_FastVRecorder\\src\\FastVRecorder.Infrastructure\\bin\\Release\\net10.0-windows\\FastVRecorder.Infrastructure.dll\n  FastVRecorder.CrashHarness -> V:\\___VAC\\__K\\__CODE\\_PY\\_FastVRecorder\\tests\\FastVRecorder.CrashHarness\\bin\\Release\\net10.0-windows\\FastVRecorder.CrashHarness.dll\n  FastVRecorder.Integration.Tests -> V:\\___VAC\\__K\\__CODE\\_PY\\_FastVRecorder\\tests\\FastVRecorder.Integration.Tests\\bin\\Release\\net10.0-windows\\FastVRecorder.Integration.Tests.dll\nTest run for V:\\___VAC\\__K\\__CODE\\_PY\\_FastVRecorder\\tests\\FastVRecorder.Integration.Tests\\bin\\Release\\net10.0-windows\\FastVRecorder.Integration.Tests.dll (.NETCoreApp,Version=v10.0)\nA total of 1 test files matched the specified pattern.\n\nPassed!  - Failed:     0, Passed:   125, Skipped:     0, Total:   125, Duration: 985 ms - FastVRecorder.Core.Tests.dll (net10.0)\n\nPassed!  - Failed:     0, Passed:    88, Skipped:     0, Total:    88, Duration: 8 s - FastVRecorder.Integration.Tests.dll (net10.0)\n",
+  "stderr_tail": "",
+  "tree_changed_during_run": false,
+  "finished_utc": "2026-11-27T01:49:10Z",
+  "verdict": "PASS",
+  "problems": []
+}

@@ -1,0 +1,14 @@
+{
+  "requirements": {
+    "SRC-012:R001": {
+      "actionable": true,
+      "class": "requirement",
+      "disposition": "VERIFIED",
+      "evidence": "T-20 closed with verification evidence in LOG: verify -> PASS [target: T-20] conf: high -- C:/Users/vac34/.dotnet/dotnet.exe test FastVRecorder.sln -c Release --nologo on revision 1d707b3 reported Passed 213, Failed 0, Skipped 0 (125 Core + 88 Integration) in 12 s wall including restore/build; scripts/Test-PublishSafety.ps1 reported 158 passed, 0 failed, 2 skipped; final candidate ZIP FastVRecorder-0.0.6-win-x64.zip is 68,927,299 bytes SHA-256",
+      "text": "Finish transactional-integrity defects: journal persistence safety, finalization sidecar, MP3 identity, crash matrix, packaging evidence",
+      "verification": "the Work this request created reached its own verification gate; see the T-20 VERIFY cycle in .saipen/LOG.md",
+      "work": "T-20"
+    }
+  },
+  "schema_version": 1
+}
