@@ -1255,7 +1255,9 @@ public sealed class RecordingEngine : IDisposable
         var paths = new[]
         {
             segment.MetaPath,
+            segment.MetaPath + ".bak",
             Path.Combine(Path.GetDirectoryName(segment.WavPath)!, segment.BaseName + "-" + _recordingId[..8] + ".recovery.json"),
+            Path.Combine(Path.GetDirectoryName(segment.WavPath)!, segment.BaseName + "-" + _recordingId[..8] + ".recovery.json.bak"),
         };
         var retired = true;
         foreach (var path in paths)
@@ -1536,7 +1538,13 @@ public sealed class RecordingEngine : IDisposable
 
     private void RetireSidecar(ReservedTarget target)
     {
-        var paths = new[] { target.MetaPath, Path.Combine(target.Directory, target.BaseName + "-" + _recordingId[..8] + ".recovery.json") };
+        var paths = new[]
+        {
+            target.MetaPath,
+            target.MetaPath + ".bak",
+            Path.Combine(target.Directory, target.BaseName + "-" + _recordingId[..8] + ".recovery.json"),
+            Path.Combine(target.Directory, target.BaseName + "-" + _recordingId[..8] + ".recovery.json.bak"),
+        };
         foreach (var path in paths)
         {
             try

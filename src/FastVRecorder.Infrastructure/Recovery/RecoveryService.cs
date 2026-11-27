@@ -2473,14 +2473,18 @@ public sealed class RecoveryService
         }
     }
 
-    /// <summary>Retires an app-owned receipt and reports whether it is really gone.</summary>
+    /// <summary>
+    /// Retires an app-owned receipt (and the previous-generation backup the atomic sidecar write
+    /// keeps) and reports whether both are really gone.
+    /// </summary>
     private static bool TryDeleteReceipt(string path)
     {
         try
         {
-            if (!File.Exists(path)) return true;
-            File.Delete(path);
-            return !File.Exists(path);
+            if (File.Exists(path)) File.Delete(path);
+            var backup = path + ".bak";
+            if (File.Exists(backup)) File.Delete(backup);
+            return !File.Exists(path) && !File.Exists(backup);
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
@@ -2497,5 +2501,6 @@ public sealed class RecoveryService
         if (string.IsNullOrWhiteSpace(sidecarPath)) return;
         if (!sidecarPath.EndsWith(FileNamer.MetaSuffix, StringComparison.OrdinalIgnoreCase)) return;
         TryDelete(sidecarPath);
+        TryDelete(sidecarPath + ".bak");
     }
 }

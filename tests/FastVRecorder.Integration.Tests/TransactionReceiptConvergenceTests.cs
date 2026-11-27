@@ -1047,6 +1047,26 @@ public sealed class TransactionReceiptConvergenceTests : TempDirectoryTest
         Assert.Empty(WavFiles(harness.Folder));
     }
 
+    [Theory]
+    [InlineData(OutputFormat.Wav)]
+    [InlineData(OutputFormat.Mp3)]
+    public async Task SuccessfulFinalizationRetiresTheSidecarBackupsToo(OutputFormat format)
+    {
+        if (format == OutputFormat.Mp3 && !Mp3Encoder.IsAvailable)
+        {
+            _output.WriteLine("Mp3Encoder.IsAvailable=false; codec-dependent assertions in this test were not executed.");
+            return;
+        }
+
+        var harness = CreateHarness(format: format);
+        using var engine = harness.Engine;
+        await RecordAndStop(engine, hook: null);
+
+        Assert.Empty(Sidecars(harness.Folder));
+        Assert.Empty(Directory.GetFiles(harness.Folder, "*.recovery.json.bak"));
+        Assert.Single(harness.History.Snapshot());
+    }
+
     // ------------------------------------------------------------ Wave D: composed collisions
 
     [Fact]
