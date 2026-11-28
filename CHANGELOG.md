@@ -52,11 +52,26 @@ All notable changes to FastVRecorder are recorded here.
   tombstone retires only the transaction instance it was created for; and a missing primary with an
   unreadable backup refuses writes instead of rotating that generation away.
 
+### Final destructive boundaries (T-22)
+- Deletion is now bound to the verified file object, never to a pathname that was checked earlier.
+  `OwnedFile` opens the candidate with DELETE access, refuses directories, reparse points and
+  multiply-linked files, and arms delete-on-close only when `TryDelete` is called; abandoning the
+  instance closes it without deleting anything.
+- `VerifiedAudioFile` hashes the bytes through one read guard, reads that handle's volume/file
+  identity, then reopens the pathname and refuses unless both handles refer to the same object. A
+  replacement that appears between verification and deletion keeps its bytes and is reported.
+- Finalization and recovery cleanup now reopen the intermediate WAV by identity, re-check its PCM
+  payload and delete it by handle. An unrelated or modified WAV at the intermediate name survives
+  both the normal finalization path and the recovery retry.
+- Encoder failures are contained: an encoder hook that throws counts as an encoder failure, its
+  private output is removed only when its bytes still match the recorded identity, and publication
+  is refused when neither receipt can persist the encoded identity and destination.
+
 ### Verification
-- 260 xUnit tests (143 Core + 117 Integration), 0 failed, 0 skipped. The suite records
+- 272 xUnit tests (143 Core + 129 Integration), 0 failed, 0 skipped. The suite records
   `Mp3Encoder.IsAvailable=True` and reports zero conditional early-return notes when run with
   `FVR_REQUIRE_MP3=1`, so codec-dependent assertions actually executed.
-- Publish safety: 158 passed, 0 failed, 2 skipped on Windows PowerShell 5.1 and PowerShell 7.
+- Publish safety: 161 passed, 0 failed, 0 skipped on Windows PowerShell 5.1.
 
 ## 0.0.6 — 2026-11-27
 
