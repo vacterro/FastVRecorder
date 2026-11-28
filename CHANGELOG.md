@@ -67,6 +67,12 @@ All notable changes to FastVRecorder are recorded here.
   private output is removed only when its bytes still match the recorded identity, and publication
   is refused when neither receipt can persist the encoded identity and destination.
 
+### Release surface (T-14)
+- The repository now carries the release metadata the SAIPEN ship gate requires: a single
+  `**v0.0.6**` marker and a language switcher in `README.md`, plus genuine localized mirrors
+  (`README.ee.md` Estonian, `README.ded.md` Russian ded-style, `README.ja.md` Japanese). The T-14
+  mechanism blocker is closed without an engine change and without empty placeholder files.
+
 ### Verification
 - 272 xUnit tests (143 Core + 129 Integration), 0 failed, 0 skipped. The suite records
   `Mp3Encoder.IsAvailable=True` and reports zero conditional early-return notes when run with
