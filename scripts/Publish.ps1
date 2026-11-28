@@ -39,7 +39,7 @@ try {
         -o $staging
     if ($LASTEXITCODE -ne 0) { throw "dotnet publish failed with exit code $LASTEXITCODE." }
 
-    foreach ($document in @('README.md', 'CHANGELOG.md', 'VERSION', 'THIRD-PARTY-NOTICES.md')) {
+    foreach ($document in @('README.md', 'README.ee.md', 'README.ded.md', 'README.ja.md', 'CHANGELOG.md', 'VERSION', 'THIRD-PARTY-NOTICES.md')) {
         $source = Join-Path $root $document
         if (Test-Path -LiteralPath $source) { Copy-Item -LiteralPath $source -Destination $staging -Force }
     }
@@ -64,7 +64,7 @@ try {
     }
 
     # The packaged documentation must not contain links that resolve only in the repository.
-    $markdown = @(Join-Path $staging 'README.md') + @(Get-ChildItem -LiteralPath (Join-Path $staging 'docs') -Filter *.md -ErrorAction SilentlyContinue | ForEach-Object { $_.FullName })
+    $markdown = @(Get-ChildItem -LiteralPath $staging -Filter 'README*.md' -ErrorAction SilentlyContinue | ForEach-Object { $_.FullName }) + @(Get-ChildItem -LiteralPath (Join-Path $staging 'docs') -Filter *.md -ErrorAction SilentlyContinue | ForEach-Object { $_.FullName })
     foreach ($document in $markdown) {
         $documentDir = Split-Path -Parent $document
         $text = Get-Content -LiteralPath $document -Raw
