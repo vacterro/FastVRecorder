@@ -1,0 +1,62 @@
+{
+  "op_id": "checkpoint-585d481efde74f558705fc6df7ac0c16",
+  "operation": "checkpoint",
+  "created_at": "2026-11-28T12:28:59Z",
+  "agent": "saipen",
+  "project_identity": "v:\\___vac\\__k\\__code\\_py\\_fastvrecorder",
+  "project_lineage": "lineage-259f15286ad243239aa52a2616060cea",
+  "semantic_payload_hash": "1956a41d9c557ed7",
+  "preconditions": {
+    ".saipen/STATE.md": "50095d53c9c83e18",
+    ".saipen/BOARD.md": "bbe746c79e499d67",
+    ".saipen/LOG.md": "6e73cf00c29b5395"
+  },
+  "read_preconditions": {
+    ".saipen/logs": "tree-missing-v1"
+  },
+  "verification_policy": "core_fast",
+  "status": "COMMITTED",
+  "progress_index": 5,
+  "targets": [
+    {
+      "path": ".saipen/recovery/log-detail/E-308-222361bcec933ee24d08f4ff.LOG.md",
+      "role": "generic",
+      "action": "write",
+      "before_hash": "",
+      "after_hash": "222361bcec933ee2",
+      "applied": true
+    },
+    {
+      "path": ".saipen/recovery/log-detail/E-308-222361bcec933ee24d08f4ff.json",
+      "role": "generic",
+      "action": "write",
+      "before_hash": "",
+      "after_hash": "2cfea63ad3cf4d2e",
+      "applied": true
+    },
+    {
+      "path": ".saipen/LOG.md",
+      "role": "log",
+      "action": "write",
+      "before_hash": "6e73cf00c29b5395",
+      "after_hash": "c531628d2874ae72",
+      "applied": true
+    },
+    {
+      "path": ".saipen/BOARD.md",
+      "role": "board",
+      "action": "write",
+      "before_hash": "bbe746c79e499d67",
+      "after_hash": "c88d8968c1b84a3f",
+      "applied": true
+    },
+    {
+      "path": ".saipen/STATE.md",
+      "role": "state",
+      "action": "write",
+      "before_hash": "50095d53c9c83e18",
+      "after_hash": "14e33fc19ee9585e",
+      "applied": true
+    }
+  ]
+}

@@ -1,0 +1,14 @@
+{
+  "requirements": {
+    "SRC-014:R001": {
+      "actionable": true,
+      "class": "requirement",
+      "disposition": "VERIFIED",
+      "evidence": "T-22 closed with verification evidence in LOG: verify -> PASS [target: T-22] conf: high -- post-review re-run: C:/Users/vacster/dotnet-sdk/dotnet.exe test FastVRecorder.sln -c Release --nologo reported Passed 272, Failed 0, Skipped 0 (143 Core + 129 Integration) in 10 s wall; declared suite record fa879f7fd75255c4-20261128T122202786537Z.json sha256 edbd62b7cf137e69569cd5df6ea7c9b856a0af78f0c7ea656d6de5d82dc48819 exit 0; pre-fix red control 7/8",
+      "text": "SAIHANDOFF-7 autonomous final transaction safety and release convergence for FastVRecorder 0.0.6 (Waves A-J)",
+      "verification": "the Work this request created reached its own verification gate; see the T-22 VERIFY cycle in .saipen/LOG.md",
+      "work": "T-22"
+    }
+  },
+  "schema_version": 1
+}

@@ -1,0 +1,30 @@
+{
+  "blocking_findings": {
+    "problem_count": 0,
+    "problems": [],
+    "ruleset_fingerprint": "d193e3bbf3d9069988ef06b263a3162b7394d87db0b1103dc05fb515961a8d69",
+    "ruleset_version": 2,
+    "status": "complete",
+    "warning_count": 2
+  },
+  "board_hash": "f253a9e95d4ac7ee",
+  "canonical_next_command": null,
+  "content_hash": "a04042d47fa8aa89",
+  "exit_code": 0,
+  "external_actions": [],
+  "gate": "core",
+  "install_fingerprint": "install-v1:d38874dbb55f82624c740a8de6c8a4226975701c4c8c5093cee9009efb583d0a",
+  "install_home": "C:\\ProgramData\\SAI\\SAIPEN\\runtime\\293ad5f9cbc91e2e",
+  "kind": "conformance_receipt",
+  "log_hash": "fddc35ebd1e4749b",
+  "project_identity": "v:\\___vac\\__k\\__code\\_py\\_fastvrecorder",
+  "receipt_id": "receipt-6ae9692f28d8",
+  "remediation_commands": [],
+  "schema_version": 2,
+  "source_head": "7d29747f638667867937170bc540930fb35eb668",
+  "source_tree_fingerprint": "git-delta-v1:116379c6c7cdc45d88da4f72f92ccc7946a4f01eed4275338a2e8eb16e260c52",
+  "state_hash": "696bb01a40379166",
+  "timestamp_utc": "2026-11-28T11:48:29.728305Z",
+  "validator_protocol_version": "1",
+  "verdict": "PASS"
+}

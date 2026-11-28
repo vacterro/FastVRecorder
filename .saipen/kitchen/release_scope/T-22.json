@@ -1,0 +1,21 @@
+{
+  "op_id": "scope-a639b3c75e8e41db9050ce0bfd6ef4f8",
+  "paths": {
+    "CHANGELOG.md": "5e300d2d76a36bb3e9afaa816165633e46bcbd2b656681b5cd0f91b2a04212d5",
+    "docs/ACCEPTANCE.md": "a0456b68489b1756c0d23a1028a71719d551c5e009fa812a4344fb451dfe21e2",
+    "src/FastVRecorder.Core/Files/OwnedFile.cs": "ca409e6e2bc855c26e5435b7ea3a35f9b9b0f770a207092c9be91b9797ed7ec1",
+    "src/FastVRecorder.Core/Recovery/AudioIdentity.cs": "e84173a45daca104b7561ca8d157f503240ec1243ff3bd8e3990576fd492c8b9",
+    "src/FastVRecorder.Core/Recovery/VerifiedAudioFile.cs": "e8298e948c6af82b5ab36888f960ec7c7b418e14bcad1177fce616c814d310bf",
+    "src/FastVRecorder.Infrastructure/Recording/RecordingEngine.cs": "cc93b168f5b7bf86c11b903a784ca3a76d396822d5d9ba8863917bed63e07a02",
+    "src/FastVRecorder.Infrastructure/Recovery/RecoveryService.cs": "cf0b37ad698b5108d5191f8b1cbcf6ab92d5c9f8b235ff7df26e17fbaaef1ba8",
+    "tests/FastVRecorder.Integration.Tests/OwnedFileTests.cs": "4b8ef19db708dd48f0a40dca423191d258ebe52fa89e9ea894ecde8bd122253a",
+    "tests/FastVRecorder.Integration.Tests/TransactionReceiptConvergenceTests.cs": "43f5a87cf908aef832742c1a387c9dec7a552d80ad36049a4eb75ecccb6695b2"
+  },
+  "project_identity": "v:\\___vac\\__k\\__code\\_py\\_fastvrecorder",
+  "project_lineage": "lineage-259f15286ad243239aa52a2616060cea",
+  "recorded_at": "2026-11-28T12:31:40Z",
+  "schema_version": 2,
+  "source_head": "6a16676aeaa66045d072603b3da387b5e3a84163",
+  "source_tree_fingerprint": "git-delta-v1:c66baf69a8306f3b95dfc7badb5f72b088f8de8408e933efadc4d149721a1195",
+  "ticket": "T-22"
+}

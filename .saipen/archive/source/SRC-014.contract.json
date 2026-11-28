@@ -1,0 +1,14 @@
+{
+  "clauses": {
+    "SRC-014:R001": {
+      "actionable": true,
+      "class": "requirement",
+      "text": "SAIHANDOFF-7 autonomous final transaction safety and release convergence for FastVRecorder 0.0.6 (Waves A-J)"
+    }
+  },
+  "derived_at": "2026-11-28T12:32:04Z",
+  "derived_from": "SRC-014",
+  "interpretation_revision": 1,
+  "schema_version": 1,
+  "source_sha256": "3b4a2205d7bee07a9aed355c7e3c3911a0d6b984a4fbac3d691c12713441add3"
+}

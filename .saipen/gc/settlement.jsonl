@@ -38,3 +38,5 @@
 {"at": "2026-11-27T01:52:18Z", "event_id": "finish-2fa8940b9a1540099a7fb4c8075229c7", "key": "T-20:finish-2fa8940b9a1540099a7fb4c8075229c7", "schema": 1, "state": "done", "ticket": "T-20"}
 {"at": "2026-11-27T07:48:59Z", "event_id": "finish-aec89b29641240088d1705f70607d596", "key": "T-21:finish-aec89b29641240088d1705f70607d596", "schema": 1, "state": "pending", "ticket": "T-21"}
 {"at": "2026-11-27T07:49:00Z", "event_id": "finish-aec89b29641240088d1705f70607d596", "key": "T-21:finish-aec89b29641240088d1705f70607d596", "schema": 1, "state": "done", "ticket": "T-21"}
+{"at": "2026-11-28T12:32:48Z", "event_id": "finish-0d2011cf0efb4c03920ccb1f80f715df", "key": "T-22:finish-0d2011cf0efb4c03920ccb1f80f715df", "schema": 1, "state": "pending", "ticket": "T-22"}
+{"at": "2026-11-28T12:32:48Z", "event_id": "finish-0d2011cf0efb4c03920ccb1f80f715df", "key": "T-22:finish-0d2011cf0efb4c03920ccb1f80f715df", "schema": 1, "state": "done", "ticket": "T-22"}
