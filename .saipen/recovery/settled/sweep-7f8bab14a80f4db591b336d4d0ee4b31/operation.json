@@ -1,0 +1,26 @@
+{
+  "op_id": "sweep-7f8bab14a80f4db591b336d4d0ee4b31",
+  "operation": "sweep",
+  "created_at": "2026-11-28T13:45:27Z",
+  "agent": "saipen",
+  "project_identity": "v:\\___vac\\__k\\__code\\_py\\_fastvrecorder",
+  "project_lineage": "lineage-259f15286ad243239aa52a2616060cea",
+  "semantic_payload_hash": "b17e87375138120b",
+  "preconditions": {
+    ".saipen/improve/imp-vacterro-fastvrecorder-20261128-1/SWEEP.md": "4946464d03dedbe7"
+  },
+  "read_preconditions": {},
+  "verification_policy": "improve_atomic_file",
+  "status": "COMMITTED",
+  "progress_index": 1,
+  "targets": [
+    {
+      "path": ".saipen/improve/imp-vacterro-fastvrecorder-20261128-1/SWEEP.md",
+      "role": "sweep",
+      "action": "write",
+      "before_hash": "4946464d03dedbe7",
+      "after_hash": "af344f4f835ad7fa",
+      "applied": true
+    }
+  ]
+}

@@ -1,0 +1,19 @@
+{
+  "op_id": "scope-3460d56c8b1a4e62918fc0ec23418980",
+  "paths": {
+    "CHANGELOG.md": "365b2cfa6118e01f9a486f68600d1f1adba3c48c5da9e65543e494b4b427b27c",
+    "README.ded.md": "a7dc83fb0f45bf9df6bab5b51dc4a7483627b730c5b6810bb81a48067c71a4a4",
+    "README.ee.md": "a598814836e9491dd2e047c4eef0f67ebff998f96c70b03cd1f02c6a24376d25",
+    "README.ja.md": "fe2fa3d844f9daa18bd970c581c5375142f0c7cd59849fd0ae1ea0d77c6d16ba",
+    "README.md": "7d9ce884042eb8cb2a2b523cd0c085d49db88a353cf9b09d18c1e6c5ea72a2bb",
+    "docs/ACCEPTANCE.md": "8659d785be90aca32a1e8a8d68cdefc034fc0e74edc2a9685a0ef2f497b74ddf",
+    "scripts/Publish.ps1": "9abdcd62bc0d29cf7cf2c1f6ef9a52fae4fae942f8280c4bdba6a089ab4e5e78"
+  },
+  "project_identity": "v:\\___vac\\__k\\__code\\_py\\_fastvrecorder",
+  "project_lineage": "lineage-259f15286ad243239aa52a2616060cea",
+  "recorded_at": "2026-11-28T13:33:35Z",
+  "schema_version": 2,
+  "source_head": "8ed6a05cfdbdc37455bbe1783f20bd4f329e2728",
+  "source_tree_fingerprint": "git-delta-v1:c66baf69a8306f3b95dfc7badb5f72b088f8de8408e933efadc4d149721a1195",
+  "ticket": "T-14"
+}

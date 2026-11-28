@@ -1,0 +1,20 @@
+{
+ "accounting_matches": true,
+ "agent": "saipen",
+ "blockers": [
+  {
+   "code": "EVIDENCE_KEPT",
+   "detail": "91335 bytes under .saipen/evidence are canonical proof; no compact replacement is verified by a consumer, so none is planned"
+  }
+ ],
+ "bytes_planned": 0,
+ "bytes_reclaimed": 0,
+ "finished": "2026-11-28T13:34:49Z",
+ "kept": 0,
+ "protected_bytes": 91335,
+ "recovered_runs": [],
+ "run_id": "20261128T133449-5ff6a93c",
+ "schema": 1,
+ "started": "2026-11-28T13:34:49Z",
+ "targets": []
+}
