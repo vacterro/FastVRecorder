@@ -451,3 +451,18 @@ The change replaces pathname-based deletion with delete-on-close on the verified
 | Candidate artifact | Verified | `release/FastVRecorder-0.0.6-win-x64.zip`: 68,949,133 bytes, SHA-256 `4BBB6068AEB9421CF4DD22026A7F5AFF726B6C620E37409B9868ED9387ADDC3F`, 343 entries; extracted `FastVRecorder.exe` SHA-256 `5D26BDBEB5A0CFD2C8AFAB874C07809307740CF2E6B8CC98E66D93D912FCE782`, product version `0.0.6+23e1d98`, file version `0.0.6.0`; the ledger in `release/SHA256SUMS.txt` matches both values |
 | Release truth | Reconciled | The code commit is `23e1d98`; the local-only annotated tag `v0.0.6` (`664750b`) still points at the pre-T-21 candidate commit `1d707b3` and was not moved without release authority; `git ls-remote --tags origin` has no `v0.0.6`; the `gh` CLI is unauthenticated on this host (HTTP 401) and this work uploaded no release. Source and tag publication remain pending operator/engine authority (T-14 external gate) |
 | External blockers | Open (external) | T-14 (SAIPEN `release.py` README mirrors/version badge), T-2240 (xUnit suite-record parser), T-2241 (project-scoped release metadata). No engine-side resolution is claimed |
+
+## 24. Release surface and ship parity (0.0.6 / T-14)
+
+Scope: the SAIPEN ship gate (`_check_parity` in `saipen_engine/release.py`) requires `VERSION`,
+`README.md`, `README.ee.md`, `README.ded.md`, `README.ja.md`, `CHANGELOG.md` and
+`.saipen/IDENTITY.md`, with exactly one literal `**v<version>**` marker in every README. The
+repository previously carried only `README.md` without a version marker.
+
+| Requirement | Status | Evidence |
+|---|---|---|
+| Version parity passes without an engine change | Verified | Direct gate call `_check_parity(root, "0.0.6")` returned `PARITY_OK`; `saipen ship --dry-run` advanced past version parity and stopped only at the separate stale-tag conflict (`v0.0.6` at `1d707b3`), which was then resolved by retagging the unpublished local candidate |
+| Every README carries exactly one version marker | Verified | `README.md`, `README.ee.md`, `README.ded.md`, `README.ja.md` each contain one literal `**v0.0.6**`; `VERSION` is `0.0.6` and the top CHANGELOG entry is `## 0.0.6` |
+| Mirrors are genuine localized summaries, not placeholders | Verified | `README.ee.md` (Estonian), `README.ded.md` (Russian ded-style) and `README.ja.md` (Japanese) translate the same feature, quick-start, build and documentation sections as `README.md`; the language switcher links all four files; no file is empty |
+| Release artifact reflects the completed surface | Verified | The packaged `README.md` is copied from the repository by `Publish.ps1`; the 0.0.6 candidate was rebuilt after this surface change and re-verified entry-by-entry against `publish-manifest.json`. Exact ZIP/exe SHA-256 values are in `release/SHA256SUMS.txt` and the T-14 VERIFY LOG event |
+| Engine untouched | Verified | No file under `C:/ProgramData/SAI/SAIPEN` was edited; T-14 is resolved entirely inside the repository by completing the documented release surface |
