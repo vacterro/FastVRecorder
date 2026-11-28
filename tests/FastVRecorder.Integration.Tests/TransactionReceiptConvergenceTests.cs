@@ -1067,6 +1067,201 @@ public sealed class TransactionReceiptConvergenceTests : TempDirectoryTest
         Assert.Single(harness.History.Snapshot());
     }
 
+    // ------------------------------------------------------------ final destructive-operation boundaries
+
+    [Theory]
+    [InlineData("mp3-indexed")]
+    [InlineData("wav-cleanup-before")]
+    public async Task NormalFinalizationNeverDeletesSubstitutedIntermediateWav(string boundary)
+    {
+        Assert.True(Mp3Encoder.IsAvailable, "The real Windows MP3 codec is required for this regression.");
+        var harness = CreateHarness(format: OutputFormat.Mp3);
+        using var engine = harness.Engine;
+        byte[]? replacementBytes = null;
+        string? replacementPath = null;
+
+        await RecordAndStop(engine, stage =>
+        {
+            if (stage != boundary) return;
+            replacementPath = WavFiles(harness.Folder).Single();
+            var dataBytes = new FileInfo(replacementPath).Length - WavHeader.HeaderLength(TargetFormat.Standard);
+            WriteWavExact(replacementPath, dataBytes, seed: 91);
+            replacementBytes = File.ReadAllBytes(replacementPath);
+        });
+
+        Assert.NotNull(replacementPath);
+        Assert.NotNull(replacementBytes);
+        Assert.True(File.Exists(replacementPath), "Normal finalization deleted a substituted user WAV.");
+        Assert.Equal(replacementBytes, File.ReadAllBytes(replacementPath));
+        Assert.Contains("could not be proven", engine.LastError, StringComparison.OrdinalIgnoreCase);
+        Assert.Single(Mp3Files(harness.Folder));
+
+        var recovery = NewRecovery(harness, out _, out var journal);
+        recovery.RecoverAll();
+        recovery.RecoverAll();
+        Assert.Equal(replacementBytes, File.ReadAllBytes(replacementPath));
+        Assert.Single(journal.Snapshot());
+        Assert.Single(Sidecars(harness.Folder));
+    }
+
+    [Theory]
+    [InlineData("replace")]
+    [InlineData("modify")]
+    public async Task RecoveryNeverDeletesIntermediateWavSubstitutedAfterItsHashCheck(string mutation)
+    {
+        Assert.True(Mp3Encoder.IsAvailable, "The real Windows MP3 codec is required for this regression.");
+        var harness = CreateHarness(format: OutputFormat.Mp3);
+        using var engine = harness.Engine;
+        engine.Mp3EncodeHook = (wav, mp3, _) =>
+        {
+            Assert.True(Mp3Encoder.TryEncode(wav, mp3, 96, NullLog.Instance, out var error), error);
+            return null;
+        };
+        await RecordAndStop(engine, stage =>
+        {
+            if (stage == "mp3-indexed") throw new IOException("simulated crash before cleanup");
+        });
+
+        var mp3 = Assert.Single(Mp3Files(harness.Folder));
+        var wav = Assert.Single(WavFiles(harness.Folder));
+        var originalLength = new FileInfo(wav).Length;
+        var dataBytes = originalLength - WavHeader.HeaderLength(TargetFormat.Standard);
+        byte[] replacementBytes;
+        var recovery = NewRecovery(harness, out _, out var journal);
+        recovery.StageHook = stage =>
+        {
+            if (stage != "cleanup-before-delete") return;
+            if (mutation == "replace")
+            {
+                WriteWavExact(wav, dataBytes, seed: 92);
+            }
+            else
+            {
+                using (var stream = new FileStream(wav, FileMode.Open, FileAccess.Write, FileShare.ReadWrite))
+                {
+                    stream.Position = WavHeader.HeaderLength(TargetFormat.Standard);
+                    stream.WriteByte(0xA5);
+                }
+            }
+
+            replacementBytes = File.ReadAllBytes(wav);
+        };
+
+        var first = recovery.RecoverAll();
+        recovery.RecoverAll();
+
+        Assert.True(File.Exists(wav), "Recovery deleted a WAV substituted after its identity check.");
+        Assert.Equal(originalLength, new FileInfo(wav).Length);
+        Assert.NotEmpty(first.Failed);
+        Assert.True(File.Exists(mp3));
+        Assert.Single(journal.Snapshot());
+        Assert.Single(Sidecars(harness.Folder));
+    }
+
+    [Fact]
+    public async Task FailedMp3VerificationNeverDeletesAnMp3ReplacedDuringVerification()
+    {
+        Assert.True(Mp3Encoder.IsAvailable, "The real Windows MP3 codec is required for this regression.");
+        var unrelatedWav = Path.Combine(Root, "verification-replacement.wav");
+        WriteWav(unrelatedWav, 1.0, seed: 93);
+        var unrelatedMp3 = Path.Combine(Root, "verification-replacement.mp3");
+        Assert.NotNull(EncodeMp3(unrelatedWav, unrelatedMp3));
+        var replacementBytes = File.ReadAllBytes(unrelatedMp3);
+
+        var harness = CreateHarness(format: OutputFormat.Mp3);
+        using var engine = harness.Engine;
+        engine.Mp3EncodeHook = (wav, mp3, _) =>
+        {
+            Assert.True(Mp3Encoder.TryEncode(wav, mp3, 96, NullLog.Instance, out var error), error);
+            return null;
+        };
+        engine.Mp3VerifyHook = (path, _) =>
+        {
+            File.Copy(unrelatedMp3, path, overwrite: true);
+            return (false, "simulated decoder refusal after replacement");
+        };
+        await RecordAndStop(engine, hook: null);
+
+        var mp3 = Assert.Single(Mp3Files(harness.Folder));
+        Assert.True(File.Exists(mp3), "A stale identity result authorized deletion of a substituted MP3.");
+        Assert.Equal(replacementBytes, File.ReadAllBytes(mp3));
+        Assert.Single(WavFiles(harness.Folder));
+    }
+
+    [Fact]
+    public async Task BothEncodedIdentityStoresFailBeforePublish_NoMp3IsPublishedAndTheWavSurvives()
+    {
+        Assert.True(Mp3Encoder.IsAvailable, "The real Windows MP3 codec is required for this regression.");
+        var harness = CreateHarness(format: OutputFormat.Mp3);
+        using var engine = harness.Engine;
+        engine.Mp3EncodeHook = (wav, mp3, _) =>
+        {
+            var sidecarPath = Assert.Single(Sidecars(harness.Folder));
+            using var sidecar = new FileStream(sidecarPath, FileMode.Open, FileAccess.Read, FileShare.None);
+            using var journal = new FileStream(harness.Paths.JournalPath, FileMode.Open, FileAccess.Read, FileShare.None);
+            File.Copy(wav, mp3, overwrite: false);
+            throw new IOException("stop after encoding with both receipts locked");
+        };
+
+        await RecordAndStop(engine, hook: null);
+
+        Assert.Empty(Mp3Files(harness.Folder));
+        var wav = Assert.Single(WavFiles(harness.Folder));
+        Assert.True(File.Exists(wav));
+        var indexed = Assert.Single(harness.History.Snapshot());
+        Assert.Equal(wav, indexed.Path, ignoreCase: true);
+        Assert.Equal("WAV", indexed.Format);
+        Assert.Empty(harness.Journal.Snapshot());
+        Assert.Empty(Sidecars(harness.Folder));
+        Assert.Contains("identity", engine.DurabilityNotice ?? string.Empty, StringComparison.OrdinalIgnoreCase);
+    }
+
+    [Theory]
+    [InlineData("sidecar", "journal")]
+    [InlineData("journal", "sidecar")]
+    public async Task EncodedIdentityPersistenceCombinationsAuthorizePublicationOnlyThroughADurableReceipt(
+        string failingRoute,
+        string durableRoute)
+    {
+        Assert.True(Mp3Encoder.IsAvailable, "The real Windows MP3 codec is required for this regression.");
+        var harness = CreateHarness(format: OutputFormat.Mp3);
+        using var engine = harness.Engine;
+        FileStream? heldReceipt = null;
+        engine.Mp3EncodeHook = (wav, mp3, _) =>
+        {
+            heldReceipt = failingRoute == "sidecar"
+                ? new FileStream(Assert.Single(Sidecars(harness.Folder)), FileMode.Open, FileAccess.Read, FileShare.None)
+                : new FileStream(harness.Paths.JournalPath, FileMode.Open, FileAccess.Read, FileShare.None);
+            Assert.True(Mp3Encoder.TryEncode(wav, mp3, 96, NullLog.Instance, out var error), error);
+            return null;
+        };
+
+        try
+        {
+            // The failing receipt stays locked across its identity write, then is released so the
+            // published receipt and the retirement can complete through the durable route.
+            await RecordAndStop(engine, stage =>
+            {
+                if (stage != "mp3-identity") return;
+                heldReceipt?.Dispose();
+                heldReceipt = null;
+            });
+        }
+        finally
+        {
+            heldReceipt?.Dispose();
+        }
+
+        Assert.Equal(failingRoute == "journal" ? "sidecar" : "journal", durableRoute);
+        Assert.Single(Mp3Files(harness.Folder));
+        Assert.Empty(WavFiles(harness.Folder));
+        Assert.Single(harness.History.Snapshot());
+        Assert.Equal("MP3", harness.History.Snapshot()[0].Format);
+        Assert.Empty(harness.Journal.Snapshot());
+        Assert.Empty(Sidecars(harness.Folder));
+        Assert.Contains(failingRoute, engine.DurabilityNotice ?? string.Empty, StringComparison.OrdinalIgnoreCase);
+    }
+
     // ------------------------------------------------------------ Wave D: composed collisions
 
     [Fact]

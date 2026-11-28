@@ -932,15 +932,27 @@ public sealed class RecordingEngine : IDisposable
             if (Mp3EncodeHook is { } hook)
             {
                 // Deterministic test seam: the hook owns the final path, so its bytes are hashed
-                // as soon as they exist.
-                error = hook(wavPath, mp3Path, _mp3Kbps);
+                // as soon as they exist. A hook that throws is still an encoder failure: any
+                // private output it managed to write is removed by identity, never by pathname.
+                try
+                {
+                    error = hook(wavPath, mp3Path, _mp3Kbps);
+                }
+                catch (Exception ex) when (ex is not OutOfMemoryException)
+                {
+                    error = "The MP3 encoder was interrupted: " + ex.Message;
+                    NoteDurability("The encoded MP3 identity could not be established because the encoder was interrupted; the private output was removed and the WAV was kept.");
+                }
+
                 encoded = error is null;
-                encodedSha256 = encoded && File.Exists(mp3Path) ? AudioIdentity.TryFileSha256(mp3Path) : null;
+                encodedSha256 = File.Exists(mp3Path) ? AudioIdentity.TryFileSha256(mp3Path) : null;
                 if (encoded && encodedSha256 is null)
                 {
                     encoded = false;
                     error = "The encoded MP3 identity could not be established.";
                 }
+
+                if (!encoded) TryRemoveFailedEncoderOutput(mp3Path, encodedSha256);
             }
             else
             {
@@ -959,9 +971,9 @@ public sealed class RecordingEngine : IDisposable
 
                 // Persist the exact encoded-output identity BEFORE the rename. A crash after the
                 // rename then still leaves a durable expected identity for the final file.
-                WriteSegmentReceipt(segment, JournalStates.Encoding, mp3Path, "MP3", wavPath,
+                var sidecarIdentity = WriteSegmentReceipt(segment, JournalStates.Encoding, mp3Path, "MP3", wavPath,
                     sourceWavSha256, encodedSha256, out var encodedRevision);
-                _journal.Update(segment.PartPath, e =>
+                var journalIdentity = _journal.Update(segment.PartPath, e =>
                 {
                     e.TransactionId = _recordingId;
                     e.Revision = encodedRevision;
@@ -973,6 +985,19 @@ public sealed class RecordingEngine : IDisposable
                     e.SourceWavSha256 = sourceWavSha256;
                     e.EncodedSha256 = encodedSha256;
                 });
+                if (!sidecarIdentity && !journalIdentity)
+                {
+                    firstError ??= "The encoded MP3 identity and destination could not be persisted; publication was refused.";
+                    NoteDurability("Neither recovery receipt could persist the encoded MP3 identity and destination; publication was refused and the WAV was kept.");
+                    TryRemoveFailedEncoderOutput(mp3Path, encodedSha256);
+                    continue;
+                }
+
+                if (!journalIdentity && sidecarIdentity)
+                {
+                    NoteDurability("The central journal could not record the encoded MP3 identity; the recording-folder sidecar covers the transaction. " + _journal.LastError);
+                }
+
                 CommitStage("mp3-identity");
 
                 if (temporaryPath is not null)
@@ -1000,8 +1025,17 @@ public sealed class RecordingEngine : IDisposable
                     // recording. Never index it and never delete the WAV on its strength.
                     firstError ??= "The published MP3 could not be verified: " +
                                    (verifyError ?? "its bytes do not match the recorded encoded identity");
-                    // Delete only an output that is provably this transaction's encoder output.
-                    if (identityHolds) TryDeleteFile(mp3Path);
+                    // Decoder verification can invoke arbitrary code. Rebind the exact output and
+                    // dispose of it by handle; an earlier identity result never authorizes deletion.
+                    var failedOutput = identityHolds
+                        ? VerifiedAudioDisposition.TryDeleteFailedOutput(mp3Path, encodedSha256)
+                        : (AudioDisposition.IdentityMismatch, "The failed MP3 output no longer matches its encoded identity.");
+                    if (failedOutput.Item1 is not (AudioDisposition.Deleted or AudioDisposition.AlreadyMissing))
+                    {
+                        firstError += " The failed output was preserved: " + failedOutput.Item2;
+                        MarkIncomplete("The MP3 failed verification and could not be safely removed: " + mp3Path);
+                    }
+
                     KeepWavAfterFailedConversion(segment, "The MP3 output failed verification; the WAV was kept.");
                     continue;
                 }
@@ -1063,18 +1097,32 @@ public sealed class RecordingEngine : IDisposable
                 bool revalidated;
                 using (var mp3Guard = AudioIdentity.TryOpenReadGuard(mp3Path))
                 {
-                    // Revalidate the exact bytes while holding the file open: a replacement cannot
-                    // slip in between verification and the destructive WAV removal.
+                    // Both claims are rebound to exclusively held file objects. The WAV is never
+                    // deleted by a pathname that was checked before a test hook or another writer.
                     revalidated = mp3Guard is not null &&
                                   string.Equals(AudioIdentity.Sha256(mp3Guard), encodedSha256, StringComparison.OrdinalIgnoreCase);
+                    wavDeleted = false;
                     if (!revalidated)
                     {
                         firstError ??= "The verified MP3 could not be revalidated before WAV cleanup; both files were kept.";
-                        wavDeleted = false;
                     }
                     else
                     {
-                        wavDeleted = TryDeleteFile(wavPath);
+                        using var verifiedWav = VerifiedAudioFile.TryOpen(wavPath, sourceWavSha256, verifyContent: false);
+                        if (verifiedWav is null ||
+                            !verifiedWav.MatchesPcm(WavHeader.HeaderLength(_targetFormat), segment.DataBytes, sourceWavSha256!))
+                        {
+                            firstError ??= "The intermediate WAV could not be proven to belong to this transaction; it was preserved.";
+                            MarkIncomplete("The intermediate WAV could not be proven to belong to this transaction: " + wavPath);
+                        }
+                        else
+                        {
+                            wavDeleted = verifiedWav.TryDelete();
+                            if (!wavDeleted)
+                            {
+                                firstError ??= "The intermediate WAV could not be removed with handle-bound deletion; it was preserved.";
+                            }
+                        }
                     }
                 }
 
@@ -1313,6 +1361,19 @@ public sealed class RecordingEngine : IDisposable
         {
             return false;
         }
+    }
+
+    /// <summary>
+    /// Removes a private encoder output that will not be published. The file object is reopened by
+    /// identity and deleted by handle; a replacement at the pathname is never touched.
+    /// </summary>
+    private static bool TryRemoveFailedEncoderOutput(string path, string? encodedSha256)
+    {
+        if (!File.Exists(path)) return true;
+        var identity = encodedSha256 ?? AudioIdentity.TryFileSha256(path);
+        if (identity is null) return false;
+        using var verified = VerifiedAudioFile.TryOpen(path, identity);
+        return verified is not null && verified.TryDelete();
     }
 
     private void FinalizeCurrentSegment()

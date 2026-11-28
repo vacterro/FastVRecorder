@@ -1035,11 +1035,10 @@ public sealed class RecoveryService
                 return CleanupOutcome.UnsafeIdentityMismatch;
             }
 
-            try
-            {
-                File.Delete(claim.IntermediatePath!);
-            }
-            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            using var verifiedWav = VerifiedAudioFile.TryOpen(claim.IntermediatePath!, claim.SourceWavSha256, verifyContent: false);
+            var wavProven = verifiedWav is not null &&
+                            verifiedWav.MatchesPcm(wavOffset, wavDataBytes, claim.SourceWavSha256);
+            if (!wavProven || !verifiedWav!.TryDelete())
             {
                 if (!_history.Snapshot().Any(e => string.Equals(e.Path, claim.IntermediatePath, StringComparison.OrdinalIgnoreCase)))
                 {
@@ -1058,9 +1057,11 @@ public sealed class RecoveryService
                 report.Failed.Add(new RecoveryFailure
                 {
                     Path = claim.IntermediatePath!,
-                    Error = "The verified MP3 was indexed, but the intermediate WAV could not be removed; both files were kept.",
+                    Error = wavProven
+                        ? "The verified MP3 was indexed, but the intermediate WAV could not be removed with handle-bound deletion; both files were kept."
+                        : "The intermediate WAV could not be proven to belong to this transaction after the cleanup boundary; it was preserved.",
                 });
-                _log.Warn("The intermediate WAV could not be removed after the MP3 was indexed: " + ex.Message);
+                _log.Warn("The intermediate WAV was preserved after the MP3 was indexed: " + claim.IntermediatePath);
                 return CleanupOutcome.Deferred;
             }
         }
