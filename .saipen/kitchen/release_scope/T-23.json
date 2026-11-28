@@ -1,0 +1,13 @@
+{
+  "op_id": "scope-ee95e2831dcd42a8b45ff239625162d9",
+  "paths": {
+    "release/RELEASE_NOTES-0.0.6.md": "ca4af90b9aa0a459b12519b95154719684efb1f65a8e1cf760c82fe4eb70bf7f"
+  },
+  "project_identity": "v:\\___vac\\__k\\__code\\_py\\_fastvrecorder",
+  "project_lineage": "lineage-259f15286ad243239aa52a2616060cea",
+  "recorded_at": "2026-11-28T17:07:06Z",
+  "schema_version": 2,
+  "source_head": "e994a2e9ce58394d74ac742580bb5c10ca188ba6",
+  "source_tree_fingerprint": "git-delta-v1:c66baf69a8306f3b95dfc7badb5f72b088f8de8408e933efadc4d149721a1195",
+  "ticket": "T-23"
+}

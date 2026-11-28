@@ -1,3 +1,3 @@
-done: T-22 final destructive boundaries closed locally (0.0.6 candidate 4BBB6068, 68,949,133 bytes, 272/272 tests); T-19/T-20/T-21 already closed; local main 6a16676, origin main 3668c55 (= v0.0.5 base)
-remaining: none workable on BOARD (DONE only); T-14 blocked externally in SAIPEN release.py (README.ee/ded/ja mirrors + version badge)
-awaiting: operator/engine authority to publish — move the local v0.0.6 tag, push branch+tag, or create a release asset; gh is unauthenticated (HTTP 401)
+done: T-14 release surface closed locally (four genuine README mirrors, PARITY_OK, tag v0.0.6 = e994a2e, artifact 28F1FADB / 68,956,610 bytes / 346 entries); T-23 refreshed RELEASE_NOTES-0.0.6.md to the final verified candidate (272/272 tests, publish safety 161/0/0, 346 = 345 manifest files + manifest); local main e994a2e, origin main 3668c55 (= v0.0.5 base)
+remaining: none workable on BOARD; improve cycle imp-vacterro-fastvrecorder-20261128-2 complete (1 finding closed as T-23)
+awaiting: operator credentials to publish — branch+tag push and release asset; gh token invalid and remote has no v0.0.6

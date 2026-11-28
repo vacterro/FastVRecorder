@@ -37,12 +37,13 @@
   "T-20",
   "T-21",
   "T-22",
-  "T-14"
+  "T-14",
+  "T-23"
  ],
  "last_interval_consumed": 20,
  "last_run": {
-  "counted_at_run": 22,
-  "run_id": "20261128T133449-5ff6a93c"
+  "counted_at_run": 23,
+  "run_id": "20261128T170814-d699d27d"
  },
  "maintenance": {
   "blockers": [
@@ -52,13 +53,13 @@
    }
   ],
   "bytes_reclaimed": 0,
-  "fingerprint": "08425a70ad6662cf4527a00caea4e4063d9cb397051132cc37fa61b36decdea7",
-  "last_attempt_fingerprint": "08425a70ad6662cf4527a00caea4e4063d9cb397051132cc37fa61b36decdea7",
+  "fingerprint": "ed50e271677bc64bfd641696ce0de899e4ec16dc4b033d76d947b20a3f4add45",
+  "last_attempt_fingerprint": "ed50e271677bc64bfd641696ce0de899e4ec16dc4b033d76d947b20a3f4add45",
   "protected_bytes": 91335,
   "reason": "no reclaimable candidate exists; nothing is safe to delete",
-  "run_id": "20261128T133449-5ff6a93c",
+  "run_id": "20261128T170814-d699d27d",
   "state": "GC_BLOCKED_NO_SAFE_CANDIDATES",
-  "updated": "2026-11-28T13:34:49Z"
+  "updated": "2026-11-28T17:08:15Z"
  },
  "runs": [
   {
@@ -81,6 +82,13 @@
    "finished": "2026-11-28T13:34:49Z",
    "run_id": "20261128T133449-5ff6a93c",
    "started": "2026-11-28T13:34:49Z"
+  },
+  {
+   "bytes": 0,
+   "counted_at_run": 23,
+   "finished": "2026-11-28T17:08:14Z",
+   "run_id": "20261128T170814-d699d27d",
+   "started": "2026-11-28T17:08:14Z"
   }
  ],
  "schema": 1
