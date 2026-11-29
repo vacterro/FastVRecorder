@@ -1,29 +1,29 @@
 {
   "schema": 1,
   "release_version": "0.0.6",
-  "generated_at_utc": "2026-11-29T07:15:00Z",
-  "product_source_commit": "df4099c73f1c3fd0cbd856bf48971cc7fa6f936a",
+  "generated_at_utc": "2026-11-29T07:50:00Z",
+  "product_source_commit": "15d16f186d99b07dc1e32b6890caa1a383c397d6",
   "product_source_trees": {
-    "src": "9bd6a9402b5a480335433f55f28103bdb4dbe4ab",
-    "tests": "d80a9a4b526c0e432ba0f8d798ed431135d330dc",
+    "src": "27ac103ea276d5eb010c8bc8124e801b3cc1e608",
+    "tests": "c91604c670f9e2c1c424109dd9bd2235d75f4e23",
     "scripts": "5ff5469d124363e2aa5fad4fb2311a0c67d6394b"
   },
   "tag": {
     "name": "v0.0.6",
-    "object": "8804fea467e4e22e8dda4fc751af1dcc2f38deeb",
-    "peeled_commit": "df4099c73f1c3fd0cbd856bf48971cc7fa6f936a",
+    "object": "6ffe02ce5b7131ecdb894b195e49cc5492f9e6da",
+    "peeled_commit": "15d16f186d99b07dc1e32b6890caa1a383c397d6",
     "published_to_remote": false
   },
   "artifact": {
     "name": "FastVRecorder-0.0.6-win-x64.zip",
-    "bytes": 68970495,
+    "bytes": 68970324,
     "entries": 346,
-    "sha256": "4D78D189C8C3C20A9F12C8518E9E681FA6B1F84831C32FB0A41085C96E6ECB5B"
+    "sha256": "BE26CDBB298E6513FB8FBB00E25FF0F11A9DD67055C7C703EB8395A69439579E"
   },
   "executable": {
     "name": "FastVRecorder.exe",
-    "sha256": "E8F29C27AC800C3C36FF39A1AED1F70344A0B4C1C9A23D3C753047485531F44E",
-    "product_version": "0.0.6+df4099c73f1c3fd0cbd856bf48971cc7fa6f936a",
+    "sha256": "367224816F1B4163BC74B142C6654F3BBD72C5E80C020959F6FCB6E9F9269767",
+    "product_version": "0.0.6+15d16f186d99b07dc1e32b6890caa1a383c397d6",
     "file_version": "0.0.6.0",
     "self_contained": true,
     "included_frameworks": [
@@ -34,7 +34,7 @@
   "manifest": {
     "name": "publish-manifest.json",
     "entries": 345,
-    "sha256": "EDA25D235D8B4C7FE603AFDBAC43B6B3A6069D03E09BE3A66E20EAB6874E19A1",
+    "sha256": "1628D4E3481EE1D758F643C6D9348A26B20F25F7FA8167811C7D882576701DE1",
     "verification": "every entry re-hashed from the extracted archive: 345/345 match, 0 missing, 0 extra"
   },
   "package_policy": {
@@ -49,7 +49,12 @@
       "*.lock",
       "*.tmp-*"
     ],
-    "readme_mirrors_included": ["README.md", "README.ee.md", "README.ded.md", "README.ja.md"]
+    "readme_mirrors_included": [
+      "README.md",
+      "README.ee.md",
+      "README.ded.md",
+      "README.ja.md"
+    ]
   },
   "verification": {
     "xunit_tests": 311,
@@ -68,7 +73,15 @@
     "clean_extraction_launch": {
       "verified": true,
       "detail": "portable folder extracted to an empty directory; FastVRecorder.exe started, created config/, registered Alt+0 and Ctrl+Alt+L, Media Foundation probe available=True, startup timing 1.5 s since process start"
-    }
+    },
+    "stability_runs": "13 consecutive full-suite runs, 0 failures (each 311 tests, FVR_REQUIRE_MP3=1)",
+    "slowest_tests": [
+      "DurableFinalizationTests.SegmentRotation_ProducesTwoVerifiedIndexedSegments 3.19 s",
+      "RecordingEngineTests.RapidSessions_HaveUniqueIdsAndSuccessOutcome 0.95 s",
+      "RecordingEngineTests.PauseFreezesElapsedAndResumeContinues 0.83 s",
+      "RecordingEngineTests.QueueOverflow_IsPartialSavedWithHistoryNote 0.78 s"
+    ],
+    "crash_harness_tests": "27 DurableFinalizationTests pass, including real process-kill restart semantics"
   },
   "hardware_acceptance": {
     "status": "MANUAL_NOT_VERIFIED",
