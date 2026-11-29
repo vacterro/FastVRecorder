@@ -27,6 +27,22 @@ public sealed class ReservedTarget : IDisposable
     public required string MetaPath { get; init; }
     public FileStream? Stream { get; set; }
 
+    /// <summary>Object identity of the reserved partial file, so cleanup never deletes a replacement.</summary>
+    public FileIdentity? PartIdentity { get; set; }
+
+    /// <summary>Object identity of the reserved receipt file.</summary>
+    public FileIdentity? ReceiptIdentity { get; set; }
+
+    /// <summary>True once the first receipt generation was written through the reserved stream.</summary>
+    public bool ReceiptWritten { get; set; }
+
+    /// <summary>
+    /// The receipt name reserved together with the audio name. Holding this stream proves the
+    /// sidecar path was free and belongs to this transaction; it is written through this handle and
+    /// never through a pathname that could name a foreign document by now.
+    /// </summary>
+    public FileStream? ReceiptStream { get; set; }
+
     /// <summary>Transfers ownership of the reserved empty stream to the caller.</summary>
     public FileStream TakeStream()
     {
@@ -35,10 +51,20 @@ public sealed class ReservedTarget : IDisposable
         return s;
     }
 
+    /// <summary>Transfers ownership of the reserved empty receipt stream to the caller.</summary>
+    public FileStream TakeReceiptStream()
+    {
+        var s = ReceiptStream ?? throw new InvalidOperationException("Receipt stream already taken.");
+        ReceiptStream = null;
+        return s;
+    }
+
     public void Dispose()
     {
         Stream?.Dispose();
         Stream = null;
+        ReceiptStream?.Dispose();
+        ReceiptStream = null;
     }
 }
 
@@ -68,9 +94,10 @@ public sealed class FileNamer
     }
 
     /// <summary>
-    /// Reserves a unique target under <paramref name="root"/>. The .part file is created with
-    /// FileMode.CreateNew (atomic on NTFS/SMB), and neither the final name nor any alternative output
-    /// extension may already exist. Never overwrites.
+    /// Reserves a unique target under <paramref name="root"/>. The .part file AND the canonical
+    /// recovery receipt are created with FileMode.CreateNew (atomic on NTFS/SMB), and neither the
+    /// final name, the receipt, the receipt backup nor any alternative output extension may already
+    /// exist. Never overwrites, and never lands on an unrelated document.
     /// </summary>
     public ReservedTarget Reserve(string root, NamingOptions options, IReadOnlyCollection<string>? alsoAvoidExtensions = null)
     {
@@ -97,28 +124,72 @@ public sealed class FileNamer
             }
 
             var final = Path.Combine(dir, baseName + ".wav");
+            var meta = final + MetaSuffix;
             if (Exists(final)) continue;
+            if (Exists(meta) || Exists(meta + ".bak")) continue;
             if (alsoAvoidExtensions is not null && alsoAvoidExtensions.Any(ext => Exists(Path.Combine(dir, baseName + ext)))) continue;
             var part = final + PartSuffix;
+            FileStream fs;
             try
             {
-                var fs = new FileStream(part, FileMode.CreateNew, FileAccess.ReadWrite, FileShare.Read, 1 << 16);
-                return new ReservedTarget
-                {
-                    Directory = dir,
-                    BaseName = baseName,
-                    FinalPath = final,
-                    PartPath = part,
-                    MetaPath = final + MetaSuffix,
-                    Stream = fs,
-                };
+                fs = new FileStream(part, FileMode.CreateNew, FileAccess.ReadWrite, FileShare.Read, 1 << 16);
             }
             catch (IOException) when (Exists(part))
             {
-                // Lost the race for this name; try the next.
+                // Lost the race for this name; someone else's file is never touched.
+                continue;
             }
+
+            FileStream receipt;
+            try
+            {
+                // The receipt name is reserved in the same attempt: an unrelated document already
+                // holding it keeps this name free of us instead of being replaced later.
+                receipt = new FileStream(meta, FileMode.CreateNew, FileAccess.ReadWrite, FileShare.Read, 4096);
+            }
+            catch (IOException)
+            {
+                TryDeleteOwned(part, fs);
+                if (Exists(meta) || Exists(meta + ".bak")) continue;
+                throw;
+            }
+
+            return new ReservedTarget
+            {
+                Directory = dir,
+                BaseName = baseName,
+                FinalPath = final,
+                PartPath = part,
+                MetaPath = meta,
+                Stream = fs,
+                ReceiptStream = receipt,
+                PartIdentity = OwnedFile.TryGetIdentity(fs.SafeFileHandle),
+                ReceiptIdentity = OwnedFile.TryGetIdentity(receipt.SafeFileHandle),
+            };
         }
         throw new IOException($"Could not reserve a unique file name in '{dir}'.");
+    }
+
+    /// <summary>
+    /// Deletes the empty reservation file this call just created, by object identity rather than by
+    /// pathname, so a replacement that appeared meanwhile survives. When the file cannot be removed
+    /// the loop simply moves on to another name.
+    /// </summary>
+    private static void TryDeleteOwned(string path, FileStream? stream)
+    {
+        if (stream is null) return;
+        try
+        {
+            var identity = OwnedFile.TryGetIdentity(stream.SafeFileHandle);
+            stream.Dispose();
+            if (identity is null) return;
+            using var owned = OwnedFile.TryOpen(path, identity);
+            owned?.TryDelete();
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ObjectDisposedException)
+        {
+            // The reservation is abandoned; the next attempt picks another name.
+        }
     }
 
     /// <summary>

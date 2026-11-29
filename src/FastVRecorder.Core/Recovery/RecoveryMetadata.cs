@@ -1,3 +1,4 @@
+using System.Text;
 using System.Text.Json;
 using FastVRecorder.Core.Files;
 
@@ -99,10 +100,49 @@ public sealed class RecoveryMetadata
     public string? RecoveryError { get; set; }
 }
 
+/// <summary>What the bytes at a receipt pathname actually are. Never inferred from the name.</summary>
+public enum ReceiptOwnership
+{
+    /// <summary>No filesystem object carries the name.</summary>
+    Missing,
+
+    /// <summary>An app-created receipt, and the same transaction when one was expected.</summary>
+    Owned,
+
+    /// <summary>A valid app receipt for a different recording transaction.</summary>
+    Conflicting,
+
+    /// <summary>Some other document, damaged bytes or a shape this application never wrote.</summary>
+    Malformed,
+
+    /// <summary>The object exists but cannot be read right now (locked, denied, I/O).</summary>
+    Unreadable,
+
+    /// <summary>A reparse point, a directory or a multiply-linked file: never modified.</summary>
+    Blocked,
+}
+
+/// <summary>Result of inspecting one receipt pathname without mutating it.</summary>
+public readonly record struct ReceiptProbe(ReceiptOwnership Ownership, RecoveryMetadata? Metadata, string? Error)
+{
+    public bool IsMissing => Ownership == ReceiptOwnership.Missing;
+
+    public bool IsOwned => Ownership == ReceiptOwnership.Owned;
+}
+
 /// <summary>
-/// Reads and writes the beside-the-audio transaction sidecar. Writes are atomic and never follow
-/// a planted reparse point; the result is always reported so callers can keep a verified
-/// recording in a discoverable recovery state instead of claiming durable success.
+/// Reads and writes the beside-the-audio transaction sidecar under an explicit ownership
+/// contract:
+///
+/// 1. A receipt name is reserved while the recording name is reserved, so initial creation never
+///    lands on an unrelated document and never replaces one.
+/// 2. An existing pathname is only ever updated when it holds a valid app receipt for the same
+///    transaction (same <c>RecordingId</c> and <c>PartPath</c>). Anything else - a foreign
+///    document, damaged bytes, another transaction's receipt, a link - is preserved and reported.
+/// 3. Every update is written through the handle whose bytes were classified, so a replacement
+///    between classification and mutation is neither truncated nor overwritten.
+/// 4. The previous generation is written to <c>.bak</c> first, and recovery reads that generation
+///    when the primary is damaged.
 /// </summary>
 public static class RecoverySidecar
 {
@@ -112,11 +152,367 @@ public static class RecoverySidecar
         PropertyNameCaseInsensitive = true,
     };
 
+    /// <summary>
+    /// Deterministic test seam: invoked after an existing receipt was classified as owned and
+    /// before the destination is reopened for mutation. A test uses it to prove that a replacement
+    /// appearing in that window is preserved instead of inheriting the earlier classification.
+    /// </summary>
+    public static Action<string>? BeforeMutationHook { get; set; }
+
+    /// <summary>Legacy shape: unclassified read. Prefer <see cref="Probe"/> for ownership decisions.</summary>
     public static RecoveryMetadata? TryRead(string path, out string? error)
     {
+        var probe = Probe(path, expected: null);
+        error = probe.Error;
+        return probe.Metadata;
+    }
+
+    /// <summary>
+    /// Reads the newest valid generation of a receipt: the primary when it is a valid app receipt,
+    /// otherwise the backup. Two readable generations are ordered by <see cref="RecoveryMetadata.Revision"/>.
+    /// </summary>
+    public static RecoveryMetadata? TryReadLatest(string path, out string? error, out bool fromBackup)
+    {
+        fromBackup = false;
+        var primary = Probe(path, expected: null);
+        var backup = Probe(path + ".bak", expected: null);
+        var primaryValid = primary.Ownership == ReceiptOwnership.Owned && primary.Metadata is not null;
+        var backupValid = backup.Ownership == ReceiptOwnership.Owned && backup.Metadata is not null;
+
+        if (primaryValid && backupValid)
+        {
+            if (backup.Metadata!.Revision > primary.Metadata!.Revision)
+            {
+                fromBackup = true;
+                error = null;
+                return backup.Metadata;
+            }
+
+            error = null;
+            return primary.Metadata;
+        }
+
+        if (primaryValid)
+        {
+            error = null;
+            return primary.Metadata;
+        }
+
+        if (backupValid)
+        {
+            fromBackup = true;
+            error = "The receipt was recovered from its previous generation: " + Describe(primary);
+            return backup.Metadata;
+        }
+
+        error = Describe(primary);
+        return null;
+    }
+
+    /// <summary>
+    /// Classifies the bytes at <paramref name="path"/>. When <paramref name="expected"/> is supplied,
+    /// a valid receipt for a different transaction is reported as <see cref="ReceiptOwnership.Conflicting"/>.
+    /// </summary>
+    public static ReceiptProbe Probe(string path, RecoveryMetadata? expected)
+    {
+        if (string.IsNullOrWhiteSpace(path))
+        {
+            return new ReceiptProbe(ReceiptOwnership.Malformed, null, "No receipt path was supplied.");
+        }
+
+        using var file = GuardedFile.TryOpenExisting(path, GuardedAccess.Read, out var openError);
+        if (file is null)
+        {
+            if (GuardedFile.IsMissing(path)) return new ReceiptProbe(ReceiptOwnership.Missing, null, null);
+            var blocked = openError is not null &&
+                          (openError.Contains("reparse", StringComparison.OrdinalIgnoreCase) ||
+                           openError.Contains("hard link", StringComparison.OrdinalIgnoreCase) ||
+                           openError.Contains("directory", StringComparison.OrdinalIgnoreCase));
+            return new ReceiptProbe(blocked ? ReceiptOwnership.Blocked : ReceiptOwnership.Unreadable, null, openError);
+        }
+
+        var text = ReadText(file.Stream);
+        if (text is null)
+        {
+            return new ReceiptProbe(ReceiptOwnership.Malformed, null, "The recovery sidecar is not valid UTF-8 text.");
+        }
+
+        var metadata = Parse(text, out var parseError);
+        if (metadata is null)
+        {
+            return new ReceiptProbe(ReceiptOwnership.Malformed, null, parseError);
+        }
+
+        if (!IsAppReceipt(metadata))
+        {
+            return new ReceiptProbe(ReceiptOwnership.Malformed, metadata,
+                "The document is not an app-created recording receipt.");
+        }
+
+        if (expected is not null && !BelongsToSameTransaction(metadata, expected))
+        {
+            return new ReceiptProbe(ReceiptOwnership.Conflicting, metadata,
+                "The receipt belongs to a different recording transaction (" +
+                (string.IsNullOrWhiteSpace(metadata.RecordingId) ? "no recording id" : metadata.RecordingId) +
+                "); it was preserved.");
+        }
+
+        return new ReceiptProbe(ReceiptOwnership.Owned, metadata, null);
+    }
+
+    /// <summary>
+    /// Creates the receipt when the name is free, or rewrites it when it already holds this exact
+    /// transaction's receipt. Never replaces an unrelated document, another transaction's receipt,
+    /// a reparse point or a multiply-linked file.
+    /// </summary>
+    public static bool TryWrite(string path, RecoveryMetadata metadata, out string? error)
+    {
         error = null;
-        var text = AtomicFile.TryReadAllText(path);
-        if (text is null) return null;
+        if (string.IsNullOrWhiteSpace(path))
+        {
+            error = "No receipt path was supplied.";
+            return false;
+        }
+
+        var bytes = Serialize(metadata);
+        for (var attempt = 0; attempt < 3; attempt++)
+        {
+            var probe = Probe(path, metadata);
+            switch (probe.Ownership)
+            {
+                case ReceiptOwnership.Missing:
+                {
+                    using var created = GuardedFile.TryCreateNew(path, out var createError);
+                    if (created is null)
+                    {
+                        // Lost a race for the name: re-classify instead of writing blind.
+                        if (attempt < 2) continue;
+                        error = createError;
+                        return false;
+                    }
+
+                    return WriteThrough(created, bytes, out error);
+                }
+
+                case ReceiptOwnership.Owned:
+                {
+                    BeforeMutationHook?.Invoke(path);
+                    using var file = GuardedFile.TryOpenExisting(path, GuardedAccess.ReadWrite, out var openError);
+                    if (file is null)
+                    {
+                        error = openError;
+                        return false;
+                    }
+
+                    // Re-classify the bytes behind this handle: the object must still be ours.
+                    var current = ReadText(file.Stream);
+                    var currentMetadata = current is null ? null : Parse(current, out _);
+                    if (currentMetadata is null || !IsAppReceipt(currentMetadata) ||
+                        !BelongsToSameTransaction(currentMetadata, metadata))
+                    {
+                        error = "The receipt object changed between classification and update; it was preserved.";
+                        return false;
+                    }
+
+                    WritePreviousGeneration(path, current!, out _);
+                    return WriteThrough(file, bytes, out error);
+                }
+
+                default:
+                    error = probe.Error ?? "The receipt path is not owned by this transaction; it was preserved.";
+                    return false;
+            }
+        }
+
+        error = "The receipt path kept changing; it was preserved.";
+        return false;
+    }
+
+    /// <summary>
+    /// Writes the first generation through the stream that already reserved the name exclusively.
+    /// The stream belongs to this process and cannot be a foreign document.
+    /// </summary>
+    public static bool TryWriteReserved(Stream stream, RecoveryMetadata metadata, out string? error)
+    {
+        error = null;
+        try
+        {
+            var bytes = Serialize(metadata);
+            stream.Position = 0;
+            stream.SetLength(0);
+            stream.Write(bytes, 0, bytes.Length);
+            stream.Flush();
+            if (stream is FileStream fs) fs.Flush(flushToDisk: true);
+            return true;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or NotSupportedException)
+        {
+            error = ex.Message;
+            return false;
+        }
+    }
+
+    /// <summary>
+    /// Deletes the receipt and its backup only when each pathname is an app receipt for
+    /// <paramref name="expected"/> (or, when no transaction is named, any app receipt). A damaged
+    /// document, a foreign document and a link are always preserved.
+    /// </summary>
+    public static bool TryDelete(string path, RecoveryMetadata? expected, out string? error)
+    {
+        error = null;
+        var ok = TryDeleteOne(path, expected, out error);
+        var backup = TryDeleteOne(path + ".bak", expected, out var backupError);
+        if (ok && !backup)
+        {
+            error = backupError;
+            return false;
+        }
+
+        return ok;
+    }
+
+    /// <summary>Deletes a receipt when it belongs to the named transaction id and part path.</summary>
+    public static bool TryDeleteByTransaction(string path, string? recordingId, string? partPath, out string? error)
+    {
+        var probe = Probe(path, expected: null);
+        if (probe.Ownership == ReceiptOwnership.Missing)
+        {
+            error = null;
+            return true;
+        }
+
+        if (probe.Ownership != ReceiptOwnership.Owned || probe.Metadata is null)
+        {
+            error = probe.Error ?? "The receipt is not an app receipt.";
+            return false;
+        }
+
+        var matches = string.Equals(probe.Metadata.RecordingId, recordingId, StringComparison.Ordinal) &&
+                      SamePath(probe.Metadata.PartPath, partPath);
+        if (!matches)
+        {
+            error = "The receipt belongs to a different transaction; it was preserved.";
+            return false;
+        }
+
+        return TryDelete(path, probe.Metadata, out error);
+    }
+
+    private static bool TryDeleteOne(string path, RecoveryMetadata? expected, out string? error)
+    {
+        error = null;
+        var probe = Probe(path, expected);
+        if (probe.Ownership == ReceiptOwnership.Missing) return true;
+        if (probe.Ownership != ReceiptOwnership.Owned)
+        {
+            error = probe.Error ?? "The receipt is not owned by this transaction; it was preserved.";
+            return false;
+        }
+
+        using var file = GuardedFile.TryOpenExisting(path, GuardedAccess.ReadDelete, out var openError);
+        if (file is null)
+        {
+            error = openError;
+            return false;
+        }
+
+        var current = ReadText(file.Stream);
+        var currentMetadata = current is null ? null : Parse(current, out _);
+        if (currentMetadata is null || !IsAppReceipt(currentMetadata) ||
+            (expected is not null && !BelongsToSameTransaction(currentMetadata, expected)))
+        {
+            error = "The receipt object changed before retirement; it was preserved.";
+            return false;
+        }
+
+        if (!file.TryDelete())
+        {
+            error = "Handle-bound deletion was refused; the receipt was preserved.";
+            return false;
+        }
+
+        return true;
+    }
+
+    private static bool WriteThrough(GuardedFile file, byte[] bytes, out string? error)
+    {
+        error = null;
+        try
+        {
+            var stream = file.Stream;
+            stream.Position = 0;
+            stream.SetLength(0);
+            stream.Write(bytes, 0, bytes.Length);
+            stream.Flush(flushToDisk: true);
+            return true;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or NotSupportedException)
+        {
+            error = ex.Message;
+            return false;
+        }
+    }
+
+    /// <summary>
+    /// Keeps the generation that is about to be replaced. A backup that is already a foreign or
+    /// damaged document is left exactly as it is; the update proceeds without a backup then.
+    /// </summary>
+    private static void WritePreviousGeneration(string path, string previousText, out string? error)
+    {
+        error = null;
+        var backupPath = path + ".bak";
+        var probe = Probe(backupPath, expected: null);
+        if (probe.Ownership == ReceiptOwnership.Missing)
+        {
+            using var created = GuardedFile.TryCreateNew(backupPath, out error);
+            if (created is null) return;
+            WriteTextThrough(created.Stream, previousText);
+            return;
+        }
+
+        if (probe.Ownership != ReceiptOwnership.Owned) return;
+        using var file = GuardedFile.TryOpenExisting(backupPath, GuardedAccess.ReadWrite, out error);
+        if (file is null) return;
+        WriteTextThrough(file.Stream, previousText);
+    }
+
+    private static void WriteTextThrough(Stream stream, string text)
+    {
+        try
+        {
+            var bytes = Encoding.UTF8.GetBytes(text);
+            stream.Position = 0;
+            stream.SetLength(0);
+            stream.Write(bytes, 0, bytes.Length);
+            stream.Flush();
+            if (stream is FileStream fs) fs.Flush(flushToDisk: true);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or NotSupportedException)
+        {
+            // A missing backup generation never blocks the primary update.
+        }
+    }
+
+    private static string? ReadText(Stream stream)
+    {
+        try
+        {
+            if (stream.Length > 4 * 1024 * 1024) return null;
+            stream.Position = 0;
+            using var reader = new StreamReader(stream, Encoding.UTF8, detectEncodingFromByteOrderMarks: true, 4096, leaveOpen: true);
+            var text = reader.ReadToEnd();
+            stream.Position = 0;
+            return text;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or NotSupportedException)
+        {
+            return null;
+        }
+    }
+
+    private static RecoveryMetadata? Parse(string text, out string? error)
+    {
+        error = null;
         try
         {
             var metadata = JsonSerializer.Deserialize<RecoveryMetadata>(text, Json);
@@ -140,33 +536,47 @@ public static class RecoverySidecar
         }
     }
 
-    public static bool TryWrite(string path, RecoveryMetadata metadata, out string? error)
-    {
-        error = null;
-        try
-        {
-            if (File.Exists(path) && (File.GetAttributes(path) & FileAttributes.ReparsePoint) != 0)
-            {
-                error = "The recovery sidecar path is a reparse point; refusing to write through it.";
-                return false;
-            }
-
-            AtomicFile.WriteAllText(path, JsonSerializer.Serialize(metadata, Json));
-            return true;
-        }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
-        {
-            error = ex.Message;
-            return false;
-        }
-    }
-
-    /// <summary>True when the metadata is an app-created completed-recording claim worth verifying.</summary>
-    public static bool IsCompletedClaim(RecoveryMetadata metadata) =>
+    /// <summary>Shape of a receipt this application wrote; the only shape it may ever rewrite.</summary>
+    public static bool IsAppReceipt(RecoveryMetadata metadata) =>
         metadata.SchemaVersion is > 0 and <= RecoveryMetadata.CurrentSchemaVersion &&
         !string.IsNullOrWhiteSpace(metadata.RecordingId) &&
         !string.IsNullOrWhiteSpace(metadata.BaseName) &&
-        !string.IsNullOrWhiteSpace(metadata.PartPath) &&
+        !string.IsNullOrWhiteSpace(metadata.PartPath);
+
+    /// <summary>True when both documents describe the same recording transaction.</summary>
+    public static bool BelongsToSameTransaction(RecoveryMetadata candidate, RecoveryMetadata expected) =>
+        IsAppReceipt(candidate) &&
+        string.Equals(candidate.RecordingId, expected.RecordingId, StringComparison.Ordinal) &&
+        SamePath(candidate.PartPath, expected.PartPath);
+
+    private static bool SamePath(string? left, string? right)
+    {
+        if (string.IsNullOrWhiteSpace(left) || string.IsNullOrWhiteSpace(right)) return false;
+        try
+        {
+            return string.Equals(Path.GetFullPath(left), Path.GetFullPath(right), StringComparison.OrdinalIgnoreCase);
+        }
+        catch (Exception ex) when (ex is ArgumentException or NotSupportedException or PathTooLongException)
+        {
+            return string.Equals(left, right, StringComparison.OrdinalIgnoreCase);
+        }
+    }
+
+    private static byte[] Serialize(RecoveryMetadata metadata) => Encoding.UTF8.GetBytes(JsonSerializer.Serialize(metadata, Json));
+
+    private static string Describe(ReceiptProbe probe) => probe.Ownership switch
+    {
+        ReceiptOwnership.Missing => "no receipt exists",
+        ReceiptOwnership.Malformed => probe.Error ?? "the receipt is malformed",
+        ReceiptOwnership.Conflicting => probe.Error ?? "the receipt belongs to another transaction",
+        ReceiptOwnership.Blocked => probe.Error ?? "the receipt is a link or a directory",
+        ReceiptOwnership.Unreadable => probe.Error ?? "the receipt is currently unreadable",
+        _ => probe.Error ?? "the receipt could not be used",
+    };
+
+    /// <summary>True when the metadata is an app-created completed-recording claim worth verifying.</summary>
+    public static bool IsCompletedClaim(RecoveryMetadata metadata) =>
+        IsAppReceipt(metadata) &&
         !string.Equals(metadata.State, JournalStates.Recording, StringComparison.OrdinalIgnoreCase) &&
         !string.IsNullOrWhiteSpace(metadata.FinalPath);
 }

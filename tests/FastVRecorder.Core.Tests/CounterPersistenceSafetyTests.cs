@@ -1,0 +1,246 @@
+using FastVRecorder.Core.Files;
+using FastVRecorder.Core.Settings;
+using Xunit;
+
+namespace FastVRecorder.Core.Tests;
+
+/// <summary>
+/// Counter persistence: a damaged or unreadable document is preserved and never replaced by a
+/// silently restarted sequence; increments survive a failed write in memory; external edits are
+/// merged instead of overwritten; exhaustion throws instead of reusing a number.
+/// </summary>
+public sealed class CounterPersistenceSafetyTests : TempDirectoryTest
+{
+    private string CountersPath => Path.Combine(Root, "config", "counters.json");
+
+    private JsonCounterStore NewStore(bool readOnly = false) => new(CountersPath, readOnly);
+
+    private string ReadDocument() => File.ReadAllText(CountersPath);
+
+    private void WriteDocument(string text)
+    {
+        Directory.CreateDirectory(Path.GetDirectoryName(CountersPath)!);
+        File.WriteAllText(CountersPath, text);
+    }
+
+    [Fact]
+    public void Restart_ContinuesFromThePersistedValue()
+    {
+        var first = NewStore();
+        Assert.Equal(1, first.Next("global"));
+        Assert.Equal(2, first.Next("global"));
+
+        var second = NewStore();
+        Assert.Equal(3, second.Next("global"));
+        Assert.Equal(CounterLoadState.Readable, second.LoadState);
+    }
+
+    [Fact]
+    public void LockedPrimary_KeepsTheIncrementThenPersistsAfterUnlock()
+    {
+        var store = NewStore();
+        Assert.Equal(1, store.Next("global"));
+
+        int locked;
+        using (new FileStream(CountersPath, FileMode.Open, FileAccess.ReadWrite, FileShare.None))
+        {
+            locked = store.Next("global");
+            Assert.Equal(2, locked);
+            Assert.False(string.IsNullOrWhiteSpace(store.LastError));
+        }
+
+        Assert.Equal(3, store.Next("global"));
+        Assert.Equal(CounterLoadState.Readable, store.LoadState);
+        Assert.Null(store.LastError);
+
+        // The value that was only in memory during the lock is on disk too: no reuse after restart.
+        var restarted = NewStore();
+        Assert.Equal(4, restarted.Next("global"));
+    }
+
+    [Fact]
+    public void CorruptPrimaryWithValidBackup_UsesTheBackupAndPreservesTheDamagedBytes()
+    {
+        var store = NewStore();
+        Assert.Equal(1, store.Next("global"));
+        Assert.Equal(2, store.Next("global")); // writes the .bak generation
+
+        File.WriteAllText(CountersPath, "{ this is damaged");
+        var damaged = File.ReadAllText(CountersPath);
+
+        var restarted = NewStore();
+        restarted.EnsureLoaded();
+        Assert.Equal(CounterLoadState.DamagedPrimary, restarted.LoadState);
+        Assert.Equal(2, restarted.Peek("global"));
+
+        // The damaged bytes are kept as evidence and are never rotated into the backup slot.
+        Assert.True(File.Exists(CountersPath + ".corrupt"));
+        Assert.Equal(damaged, File.ReadAllText(CountersPath + ".corrupt"));
+        Assert.Equal(2, ParseBackup(restarted)["global"]);
+    }
+
+    private static Dictionary<string, int> ParseBackup(JsonCounterStore store)
+    {
+        var backup = store.FilePath + ".bak";
+        return System.Text.Json.JsonSerializer.Deserialize<Dictionary<string, int>>(File.ReadAllText(backup))
+               ?? new Dictionary<string, int>();
+    }
+
+    [Fact]
+    public void MissingPrimaryWithUnreadableBackup_RefusesToWriteAndKeepsInMemoryUniqueness()
+    {
+        WriteDocument("{\"global\":5}");
+        // Simulate a backup that cannot be parsed and a primary that is gone.
+        File.Move(CountersPath, CountersPath + ".bak");
+        File.WriteAllText(CountersPath + ".bak", "not json");
+        var backupBytes = File.ReadAllBytes(CountersPath + ".bak");
+
+        var store = NewStore();
+        store.EnsureLoaded();
+        Assert.Equal(CounterLoadState.DamagedBoth, store.LoadState);
+        Assert.Equal(1, store.Next("global"));
+        Assert.Equal(2, store.Next("global"));
+
+        // Nothing was written over the unreadable backup, and no primary appeared.
+        Assert.False(File.Exists(CountersPath));
+        Assert.Equal(backupBytes, File.ReadAllBytes(CountersPath + ".bak"));
+        Assert.False(string.IsNullOrWhiteSpace(store.LastError));
+    }
+
+    [Fact]
+    public void ExternalValidEdit_IsMergedNotOverwritten()
+    {
+        var store = NewStore();
+        Assert.Equal(1, store.Next("global"));
+
+        // Another process moved the counter far ahead while this store holds 2. The external
+        // generation is adopted before allocating, so no number behind the disk is handed out.
+        WriteDocument("{\"global\": 40}");
+
+        Assert.Equal(40, store.Next("global"));
+        var onDisk = System.Text.Json.JsonSerializer.Deserialize<Dictionary<string, int>>(ReadDocument())!;
+        Assert.Equal(41, onDisk["global"]);
+    }
+
+    [Fact]
+    public void ExternalMalformedEdit_RefusesTheStaleWrite()
+    {
+        var store = NewStore();
+        Assert.Equal(1, store.Next("global"));
+
+        WriteDocument("damaged by another program {");
+        var damaged = File.ReadAllText(CountersPath);
+
+        Assert.Equal(2, store.Next("global"));
+        Assert.Equal(damaged, File.ReadAllText(CountersPath));
+        Assert.False(string.IsNullOrWhiteSpace(store.LastError));
+    }
+
+    [Fact]
+    public void TwoStoresOnOneDocument_NeverAllocateTheSameValue()
+    {
+        var first = NewStore();
+        var second = NewStore();
+
+        Assert.Equal(1, first.Next("global"));
+        Assert.Equal(2, second.Next("global"));
+        Assert.Equal(3, first.Next("global"));
+        Assert.Equal(4, second.Next("global"));
+
+        var onDisk = System.Text.Json.JsonSerializer.Deserialize<Dictionary<string, int>>(ReadDocument())!;
+        Assert.Equal(5, onDisk["global"]);
+    }
+
+    [Fact]
+    public void Exhaustion_ThrowsInsteadOfRestartingTheSequence()
+    {
+        WriteDocument("{\"global\": " + (int.MaxValue - 1) + "}");
+        var store = NewStore();
+        Assert.Equal(int.MaxValue - 1, store.Next("global"));
+        Assert.Throws<CounterExhaustedException>(() => store.Next("global"));
+        Assert.Throws<CounterExhaustedException>(() => store.Peek("global"));
+
+        // Nothing was silently restarted.
+        var onDisk = System.Text.Json.JsonSerializer.Deserialize<Dictionary<string, int>>(ReadDocument())!;
+        Assert.Equal(int.MaxValue, onDisk["global"]);
+    }
+
+    [Fact]
+    public void ReadOnlyMode_AllocatesInMemoryOnly()
+    {
+        var store = NewStore(readOnly: true);
+        Assert.Equal(1, store.Next("global"));
+        Assert.Equal(2, store.Next("global"));
+        Assert.False(File.Exists(CountersPath));
+        Assert.False(string.IsNullOrWhiteSpace(store.LastError));
+    }
+
+    [Fact]
+    public void DailyCounters_ArePrunedAfterFourteenDays()
+    {
+        var old = DateTime.Today.AddDays(-20).ToString("yyyy-MM-dd");
+        var recent = DateTime.Today.AddDays(-2).ToString("yyyy-MM-dd");
+        WriteDocument("{\"day:" + old + "\": 3, \"day:" + recent + "\": 7, \"global\": 2}");
+
+        var store = NewStore();
+        Assert.Equal(1, store.Next("day:" + DateTime.Today.ToString("yyyy-MM-dd")));
+
+        var onDisk = System.Text.Json.JsonSerializer.Deserialize<Dictionary<string, int>>(ReadDocument())!;
+        Assert.False(onDisk.ContainsKey("day:" + old));
+        Assert.True(onDisk.ContainsKey("day:" + recent));
+    }
+
+    [Fact]
+    public void FileNamer_NeverOverwritesAnExistingRecordingEvenWhenCountersCannotPersist()
+    {
+        var store = NewStore(readOnly: true);
+        var namer = new FileNamer(store, () => new DateTime(2026, 5, 6, 7, 8, 9));
+        var options = new NamingOptions(NamingPreset.Counter, "Rec", false);
+
+        using (var first = namer.Reserve(Root, options))
+        {
+            File.WriteAllBytes(first.FinalPath, new byte[] { 1, 2, 3 });
+        }
+
+        using var second = namer.Reserve(Root, options);
+        Assert.NotEqual(Path.Combine(Root, "Rec_0001.wav"), second.FinalPath);
+    }
+
+    [Fact]
+    public void PortableProbe_LeavesAPreexistingProbeLikeFileUntouched()
+    {
+        var paths = new PortableRoot(Root);
+        Directory.CreateDirectory(paths.ConfigDir);
+        var preexisting = Path.Combine(paths.ConfigDir, $".write-probe-{Environment.ProcessId}");
+        var userBytes = new byte[] { 9, 8, 7 };
+        File.WriteAllBytes(preexisting, userBytes);
+        var attributes = File.GetAttributes(preexisting);
+
+        Assert.True(paths.CanWriteConfig(out var error));
+        Assert.Null(error);
+        Assert.Equal(userBytes, File.ReadAllBytes(preexisting));
+        Assert.Equal(attributes, File.GetAttributes(preexisting));
+    }
+
+    [Fact]
+    public void PortableProbe_LeavesNoResidueAfterSuccess()
+    {
+        var paths = new PortableRoot(Root);
+        Assert.True(paths.CanWriteConfig(out _));
+        Assert.Empty(Directory.GetFiles(paths.ConfigDir, ".write-probe-*"));
+    }
+
+    [Fact]
+    public void ReadOnlyPortableRoot_IsNonMutating()
+    {
+        var paths = new PortableRoot(Root);
+        // A file where the config folder should be makes the folder unusable the same way a
+        // read-only medium does, without requiring an ACL change.
+        File.WriteAllText(paths.ConfigDir, "occupied");
+
+        Assert.False(paths.CanWriteConfig(out var error));
+        Assert.False(string.IsNullOrWhiteSpace(error));
+        Assert.Equal("occupied", File.ReadAllText(paths.ConfigDir));
+        Assert.Empty(Directory.GetFiles(Root, ".write-probe-*"));
+    }
+}

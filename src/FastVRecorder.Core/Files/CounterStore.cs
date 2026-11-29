@@ -1,24 +1,77 @@
 using System.Globalization;
+using System.Security.Cryptography;
+using System.Text;
 using System.Text.Json;
 
 namespace FastVRecorder.Core.Files;
 
 public interface ICounterStore
 {
-    /// <summary>Atomically allocates the next number for <paramref name="key"/>; never reuses a value.</summary>
+    /// <summary>
+    /// Allocates the next number for <paramref name="key"/>. While the counter document is
+    /// persistable a value is never handed out twice, across restarts either. When persistence is
+    /// unavailable the value is unique within this process only: naming still never overwrites an
+    /// existing recording, because the file itself is created with <c>CreateNew</c>.
+    /// </summary>
     int Next(string key);
 
-    /// <summary>Returns the value <see cref="Next"/> would allocate, without allocating.</summary>
+    /// <summary>
+    /// The value <see cref="Next"/> would allocate, without allocating it. It is a hint: another
+    /// process may consume it first, so a caller must still create the file exclusively.
+    /// </summary>
     int Peek(string key);
 }
 
-/// <summary>Persistent counters stored as JSON next to the settings (atomic writes).</summary>
+/// <summary>Thrown when a counter has reached the largest value it can represent.</summary>
+public sealed class CounterExhaustedException : IOException
+{
+    public CounterExhaustedException(string key)
+        : base($"The recording counter '{key}' reached its maximum value; no further number can be allocated without reusing one.") { }
+}
+
+public enum CounterLoadState
+{
+    /// <summary>No counter document and no backup existed.</summary>
+    Missing,
+
+    /// <summary>The primary document was read and parsed.</summary>
+    Readable,
+
+    /// <summary>The primary was unusable; a valid backup supplied the values.</summary>
+    RecoveredFromBackup,
+
+    /// <summary>The primary exists but is damaged; it was preserved and writes continue safely.</summary>
+    DamagedPrimary,
+
+    /// <summary>The primary exists but cannot be read right now; writes are refused.</summary>
+    UnreadablePrimary,
+
+    /// <summary>Both generations are damaged or unreadable; nothing may be written.</summary>
+    DamagedBoth,
+}
+
+/// <summary>
+/// Persistent counters stored as JSON next to the settings.
+///
+/// Persistence contract (mirrors the HistoryStore and RecordingJournal rules):
+/// - A damaged primary is preserved as <c>.corrupt</c> and never rotated over a valid backup.
+/// - An unreadable primary keeps the values from a readable backup in memory but refuses every
+///   write until access returns, so a newer document is adopted instead of overwritten.
+/// - Every write re-reads the document and compares its SHA-256 with the bytes this store last
+///   read or wrote. A different valid document is merged with <c>max</c> per key, so counters never
+///   move backwards across processes; an unreadable or malformed one refuses the stale write.
+/// - Increments survive a failed write in memory and are persisted by the next successful write.
+/// - Exhaustion throws instead of silently restarting at 1.
+/// </summary>
 public sealed class JsonCounterStore : ICounterStore
 {
     private readonly string _path;
     private readonly bool _readOnly;
     private readonly object _lock = new();
     private Dictionary<string, int>? _values;
+    private string? _lastDiskTextHash;
+    private bool _suppressBackupOnce;
+    private bool _loaded;
 
     public JsonCounterStore(string path) : this(path, readOnly: false) { }
 
@@ -35,30 +88,30 @@ public sealed class JsonCounterStore : ICounterStore
     /// <summary>Last write failure, if the counter document could not be persisted.</summary>
     public string? LastError { get; private set; }
 
+    public CounterLoadState LoadState { get; private set; } = CounterLoadState.Missing;
+
+    public string? LoadDetail { get; private set; }
+
+    public string FilePath => _path;
+
     public int Next(string key)
     {
         lock (_lock)
         {
-            var values = Load();
+            var values = LoadLocked();
+            // Adopt a generation another process wrote BEFORE allocating, so this store never hands
+            // out a number that is already behind the on-disk sequence.
+            TryRefreshFromDiskLocked(values);
             var next = values.TryGetValue(key, out var v) ? Math.Max(1, v) : 1;
+            if (next >= int.MaxValue)
+            {
+                LastError = new CounterExhaustedException(key).Message;
+                throw new CounterExhaustedException(key);
+            }
+
             values[key] = next + 1;
             Prune(values);
-            if (_readOnly)
-            {
-                LastError = "The portable folder is read-only; counters are kept in memory.";
-                return next;
-            }
-
-            try
-            {
-                AtomicFile.WriteAllText(_path, JsonSerializer.Serialize(values, new JsonSerializerOptions { WriteIndented = true }));
-                LastError = null;
-            }
-            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
-            {
-                LastError = ex.Message;
-            }
-
+            PersistLocked(values);
             return next;
         }
     }
@@ -67,29 +120,206 @@ public sealed class JsonCounterStore : ICounterStore
     {
         lock (_lock)
         {
-            var values = Load();
-            return values.TryGetValue(key, out var v) ? Math.Max(1, v) : 1;
+            var values = LoadLocked();
+            TryRefreshFromDiskLocked(values);
+            var next = values.TryGetValue(key, out var v) ? Math.Max(1, v) : 1;
+            if (next >= int.MaxValue) throw new CounterExhaustedException(key);
+            return next;
         }
     }
 
-    private Dictionary<string, int> Load()
+    /// <summary>
+    /// Merges a newer valid generation written by another process (max per key, so a counter never
+    /// moves backwards). Returns false when the current document cannot be trusted, in which case
+    /// the caller keeps allocating in memory and <see cref="PersistLocked"/> refuses to write.
+    /// </summary>
+    private bool TryRefreshFromDiskLocked(Dictionary<string, int> values)
     {
-        if (_values is not null) return _values;
-        foreach (var candidate in new[] { _path, _path + ".bak" })
+        var current = TryReadState(_path);
+        if (current.State == CounterFileState.Missing) return true;
+        if (current.State != CounterFileState.Readable || current.Text is null) return false;
+
+        var currentHash = HashText(current.Text);
+        if (_lastDiskTextHash is not null && string.Equals(currentHash, _lastDiskTextHash, StringComparison.Ordinal))
         {
-            var text = AtomicFile.TryReadAllText(candidate);
-            if (text is null) continue;
-            try
+            return true;
+        }
+
+        var external = TryParse(current.Text);
+        if (external is null) return false;
+        foreach (var pair in external)
+        {
+            values[pair.Key] = values.TryGetValue(pair.Key, out var mine)
+                ? Math.Max(mine, pair.Value)
+                : pair.Value;
+        }
+
+        _lastDiskTextHash = currentHash;
+        return true;
+    }
+
+    /// <summary>Forces a load so startup can report a damaged counter document before recording.</summary>
+    public void EnsureLoaded()
+    {
+        lock (_lock) LoadLocked();
+    }
+
+    private Dictionary<string, int> LoadLocked()
+    {
+        if (_loaded && _values is not null) return _values;
+        _loaded = true;
+
+        var primary = TryReadState(_path);
+        var backup = TryReadState(_path + ".bak");
+        _suppressBackupOnce = false;
+
+        if (primary.State == CounterFileState.Readable && primary.Text is not null)
+        {
+            _lastDiskTextHash = HashText(primary.Text);
+            var parsed = TryParse(primary.Text);
+            if (parsed is not null)
             {
-                var parsed = JsonSerializer.Deserialize<Dictionary<string, int>>(text);
-                if (parsed is not null) return _values = new Dictionary<string, int>(parsed, StringComparer.Ordinal);
+                LoadState = CounterLoadState.Readable;
+                return _values = parsed;
             }
-            catch (JsonException)
+
+            // Readable but damaged: keep the bytes, and never rotate them into the backup slot.
+            PreserveCorrupt();
+            _suppressBackupOnce = true;
+            LoadState = CounterLoadState.DamagedPrimary;
+            LoadDetail = "counters.json is damaged; the damaged file was kept as counters.json.corrupt.";
+            if (backup.State == CounterFileState.Readable && backup.Text is not null &&
+                TryParse(backup.Text) is { } fromBackup)
             {
-                // try backup
+                return _values = fromBackup;
+            }
+
+            if (backup.State != CounterFileState.Missing)
+            {
+                LoadState = CounterLoadState.DamagedBoth;
+                LoadDetail += " Its backup could not be used either; nothing will be overwritten.";
+            }
+
+            return _values = new Dictionary<string, int>(StringComparer.Ordinal);
+        }
+
+        if (primary.State == CounterFileState.Missing)
+        {
+            if (backup.State == CounterFileState.Readable && backup.Text is not null &&
+                TryParse(backup.Text) is { } fromBackup)
+            {
+                LoadState = CounterLoadState.RecoveredFromBackup;
+                LoadDetail = "counters.json was missing; the previous values were restored from counters.json.bak.";
+                return _values = fromBackup;
+            }
+
+            if (backup.State != CounterFileState.Missing)
+            {
+                // The previous values may exist but cannot be read: writing now could reuse one.
+                LoadState = CounterLoadState.DamagedBoth;
+                LoadDetail = "counters.json is missing and its backup cannot be used; counters are in memory only.";
+            }
+            else
+            {
+                LoadState = CounterLoadState.Missing;
+            }
+
+            return _values = new Dictionary<string, int>(StringComparer.Ordinal);
+        }
+
+        // The primary exists but was not read (locked/denied/I/O). Never corruption, never a
+        // reason to write over it: use the backup in memory and refuse writes until access returns.
+        LoadState = CounterLoadState.UnreadablePrimary;
+        LoadDetail = "counters.json exists but could not be read; counters are kept in memory and no document will be overwritten.";
+        return _values = backup.State == CounterFileState.Readable && backup.Text is not null &&
+                         TryParse(backup.Text) is { } backupValues
+            ? backupValues
+            : new Dictionary<string, int>(StringComparer.Ordinal);
+    }
+
+    private void PersistLocked(Dictionary<string, int> values)
+    {
+        if (_readOnly)
+        {
+            LastError = "The portable folder is read-only; counters are kept in memory.";
+            return;
+        }
+
+        var canWrite = LoadState is CounterLoadState.Missing or CounterLoadState.Readable
+            or CounterLoadState.RecoveredFromBackup or CounterLoadState.DamagedPrimary;
+        if (!canWrite && LoadState == CounterLoadState.UnreadablePrimary)
+        {
+            // Access may have been restored inside this process lifetime. Re-read the primary now;
+            // a valid document is adopted (max per key) instead of refusing forever.
+            var retry = TryReadState(_path);
+            if (retry.State == CounterFileState.Readable && retry.Text is not null &&
+                TryParse(retry.Text) is { } recovered)
+            {
+                foreach (var pair in recovered)
+                {
+                    values[pair.Key] = values.TryGetValue(pair.Key, out var mine)
+                        ? Math.Max(mine, pair.Value)
+                        : pair.Value;
+                }
+
+                _lastDiskTextHash = HashText(retry.Text);
+                LoadState = CounterLoadState.Readable;
+                LoadDetail = null;
+                canWrite = true;
             }
         }
-        return _values = new Dictionary<string, int>(StringComparer.Ordinal);
+
+        if (!canWrite)
+        {
+            LastError = LoadDetail ?? "The counter document cannot be trusted right now; the increment was kept in memory.";
+            return;
+        }
+
+        // External change detection: a document written by another process is adopted (max per
+        // key) instead of being overwritten; an unreadable or malformed one refuses the write.
+        var current = TryReadState(_path);
+        if (current.State == CounterFileState.Readable && current.Text is not null)
+        {
+            var currentHash = HashText(current.Text);
+            if (_lastDiskTextHash is null || !string.Equals(currentHash, _lastDiskTextHash, StringComparison.Ordinal))
+            {
+                var external = TryParse(current.Text);
+                if (external is null)
+                {
+                    LastError = "counters.json was changed by another process into a damaged document; refusing to overwrite it.";
+                    return;
+                }
+
+                foreach (var pair in external)
+                {
+                    values[pair.Key] = values.TryGetValue(pair.Key, out var mine)
+                        ? Math.Max(mine, pair.Value)
+                        : pair.Value;
+                }
+
+                _lastDiskTextHash = currentHash;
+            }
+        }
+        else if (current.State != CounterFileState.Missing)
+        {
+            LastError = "counters.json cannot be read right now; refusing to overwrite it.";
+            return;
+        }
+
+        try
+        {
+            var text = JsonSerializer.Serialize(values, new JsonSerializerOptions { WriteIndented = true });
+            AtomicFile.WriteAllText(_path, text, keepBackup: !_suppressBackupOnce);
+            _lastDiskTextHash = HashText(text);
+            _suppressBackupOnce = false;
+            if (LoadState == CounterLoadState.Missing) LoadState = CounterLoadState.Readable;
+            LastError = null;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            // The in-memory value stays allocated; the next successful write persists it.
+            LastError = ex.Message;
+        }
     }
 
     /// <summary>Keeps day-scoped counters for the last 14 days only.</summary>
@@ -102,6 +332,91 @@ public sealed class JsonCounterStore : ICounterStore
                 values.Remove(key);
         }
     }
+
+    private void PreserveCorrupt()
+    {
+        try
+        {
+            if (File.Exists(_path)) File.Copy(_path, _path + ".corrupt", overwrite: true);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            // Preserving is best effort; refusing to rotate the backup still protects the values.
+        }
+    }
+
+    private static Dictionary<string, int>? TryParse(string text)
+    {
+        try
+        {
+            var parsed = JsonSerializer.Deserialize<Dictionary<string, int>>(text);
+            if (parsed is null) return null;
+            var copy = new Dictionary<string, int>(StringComparer.Ordinal);
+            foreach (var pair in parsed)
+            {
+                if (string.IsNullOrWhiteSpace(pair.Key)) continue;
+                copy[pair.Key] = Math.Max(1, pair.Value);
+            }
+
+            return copy;
+        }
+        catch (Exception ex) when (ex is JsonException or NotSupportedException or InvalidOperationException)
+        {
+            return null;
+        }
+    }
+
+    private enum CounterFileState
+    {
+        Missing,
+        Readable,
+        AccessDenied,
+        SharingViolation,
+        IoError,
+    }
+
+    private readonly record struct FileReadResult(CounterFileState State, string? Text);
+
+    private static FileReadResult TryReadState(string path)
+    {
+        for (var attempt = 0; attempt < 3; attempt++)
+        {
+            try
+            {
+                using var stream = new FileStream(
+                    path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete, 4096, FileOptions.SequentialScan);
+                using var reader = new StreamReader(stream, Encoding.UTF8, detectEncodingFromByteOrderMarks: true);
+                return new FileReadResult(CounterFileState.Readable, reader.ReadToEnd());
+            }
+            catch (FileNotFoundException)
+            {
+                return new FileReadResult(CounterFileState.Missing, null);
+            }
+            catch (DirectoryNotFoundException)
+            {
+                return new FileReadResult(CounterFileState.Missing, null);
+            }
+            catch (UnauthorizedAccessException)
+            {
+                return new FileReadResult(CounterFileState.AccessDenied, null);
+            }
+            catch (IOException ex)
+            {
+                var code = ex.HResult & 0xFFFF;
+                var sharing = code is 32 or 33;
+                if (!sharing || attempt == 2)
+                {
+                    return new FileReadResult(sharing ? CounterFileState.SharingViolation : CounterFileState.IoError, null);
+                }
+
+                Thread.Sleep(50);
+            }
+        }
+
+        return new FileReadResult(CounterFileState.IoError, null);
+    }
+
+    private static string HashText(string text) => Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(text)));
 }
 
 public sealed class InMemoryCounterStore : ICounterStore
@@ -112,6 +427,7 @@ public sealed class InMemoryCounterStore : ICounterStore
         lock (_values)
         {
             var n = _values.TryGetValue(key, out var v) ? v : 1;
+            if (n >= int.MaxValue) throw new CounterExhaustedException(key);
             _values[key] = n + 1;
             return n;
         }

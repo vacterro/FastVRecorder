@@ -10,19 +10,44 @@ namespace FastVRecorder.Core.Recovery;
 /// </summary>
 public sealed class VerifiedAudioFile : IDisposable
 {
-    internal static string? LastAttemptError { get; private set; }
+    public static string? LastAttemptError { get; private set; }
     private readonly FileStream _stream;
     private readonly OwnedFile? _owned;
     private bool _disposed;
 
-    private VerifiedAudioFile(string path, FileStream stream, OwnedFile? owned)
+    private VerifiedAudioFile(string path, FileStream stream, OwnedFile? owned, FileIdentity? identity)
     {
         Path = path;
         _stream = stream;
         _owned = owned;
+        Identity = identity;
+    }
+
+    /// <summary>The object identity of the held file; null when it could not be read.</summary>
+    public FileIdentity? Identity { get; }
+
+    /// <summary>True while this exact object is still reachable through <paramref name="path"/>.</summary>
+    public bool IsStillAt(string path)
+    {
+        if (_disposed || Identity is not { } identity) return false;
+        using var current = OwnedFile.TryOpen(path, identity);
+        return current is not null;
     }
 
     public string Path { get; }
+
+    /// <summary>
+    /// The read stream of the held file object. Reads here cannot be redirected by a replacement
+    /// at the pathname, so content checks stay valid after the object was renamed.
+    /// </summary>
+    public FileStream Stream
+    {
+        get
+        {
+            ObjectDisposedException.ThrowIf(_disposed, this);
+            return _stream;
+        }
+    }
 
     /// <summary>
     /// Opens <paramref name="path"/> under a read guard, optionally verifies its full-file SHA-256,
@@ -74,7 +99,7 @@ public sealed class VerifiedAudioFile : IDisposable
             return null;
         }
 
-        return new VerifiedAudioFile(path, stream, owned);
+        return new VerifiedAudioFile(path, stream, owned, identity);
     }
 
     /// <summary>Compares the PCM payload of the held file object with a recorded payload hash.</summary>

@@ -160,8 +160,28 @@ public partial class App : Application
 
         _history = new HistoryStore(_paths.HistoryPath, readOnly: !persistenceEnabled);
         _history.Load();
+        if (persistenceEnabled)
+        {
+            // A rename interrupted between the file move and the index write is rolled forward
+            // here, so the recording keeps its notes, pin state and dates.
+            try
+            {
+                var renameNote = HistoryRenameJournal.Recover(_paths.HistoryPath + ".rename.json", _history);
+                if (renameNote is not null) _log.Warn(renameNote);
+            }
+            catch (Exception ex)
+            {
+                _log.Error("Reconciling a pending History rename failed", ex);
+            }
+        }
 
         var counters = new JsonCounterStore(_paths.CountersPath, readOnly: !persistenceEnabled);
+        counters.EnsureLoaded();
+        if (counters.LoadState is CounterLoadState.DamagedPrimary or CounterLoadState.UnreadablePrimary
+            or CounterLoadState.DamagedBoth)
+        {
+            _log.Warn("Counters: " + counters.LoadState + " - " + counters.LoadDetail);
+        }
         var namer = new FileNamer(counters);
         _journal = new RecordingJournal(_paths.JournalPath, readOnly: !persistenceEnabled);
         _devices = new AudioDeviceService(_log);

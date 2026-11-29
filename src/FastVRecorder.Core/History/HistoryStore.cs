@@ -395,8 +395,39 @@ public sealed class HistoryStore
         return saved;
     }
 
-    public void Update(string path, Action<HistoryEntry> mutate)
+    /// <summary>
+    /// Rewrites one entry's path in a single document write, preserving every field (notes, pin
+    /// state, dates, duration, format, recovered flag). The rename is atomic at the index level:
+    /// the document either still names the old path or already names the new one, never neither.
+    /// </summary>
+    public bool TryRename(string oldPath, string newPath)
     {
+        if (string.IsNullOrWhiteSpace(oldPath) || string.IsNullOrWhiteSpace(newPath)) return false;
+        bool saved;
+        lock (_lock)
+        {
+            var entry = _entries.FirstOrDefault(e => string.Equals(e.Path, oldPath, StringComparison.OrdinalIgnoreCase));
+            if (entry is null)
+            {
+                // Nothing to rewrite; an earlier failed save may still be pending though.
+                return (_dirty.Count == 0 && _removed.Count == 0) || SaveLocked(forceWrite: true);
+            }
+
+            if (string.Equals(entry.Path, newPath, StringComparison.OrdinalIgnoreCase)) return true;
+
+            entry.Path = newPath.Trim();
+            _dirty.Add(oldPath);
+            _removed.Add(oldPath);
+            _dirty.Add(entry.Path);
+            _removed.Remove(entry.Path);
+            saved = SaveLocked(forceWrite: true);
+        }
+
+        Changed?.Invoke(this, EventArgs.Empty);
+        return saved;
+    }
+
+    public void Update(string path, Action<HistoryEntry> mutate)    {
         lock (_lock)
         {
             var e = _entries.FirstOrDefault(x => string.Equals(x.Path, path, StringComparison.OrdinalIgnoreCase));

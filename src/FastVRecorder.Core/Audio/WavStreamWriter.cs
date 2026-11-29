@@ -119,7 +119,25 @@ public static class WavVerifier
     {
         try
         {
-            if (!WavHeader.TryParse(path, out var info, out error)) return false;
+            using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete, 1 << 16, FileOptions.SequentialScan);
+            return Verify(stream, expected, expectedDataBytes, out error);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or NotSupportedException)
+        {
+            error = ex.Message;
+            return false;
+        }
+    }
+
+    /// <summary>
+    /// Verifies the bytes behind an already-open handle. The caller's handle decides which file
+    /// object is inspected, so a pathname replacement cannot borrow this verdict.
+    /// </summary>
+    public static bool Verify(Stream stream, TargetFormat expected, long expectedDataBytes, out string? error)
+    {
+        try
+        {
+            if (!WavHeader.TryParse(stream, out var info, out error)) return false;
             var fmt = info!.ToTargetFormat();
             if (fmt != expected)
             {
@@ -139,7 +157,7 @@ public static class WavVerifier
             error = null;
             return true;
         }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or NotSupportedException)
         {
             error = ex.Message;
             return false;

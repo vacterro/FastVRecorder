@@ -382,20 +382,43 @@ public sealed class HistoryViewModel : ObservableObject
                 return;
             }
 
-            File.Move(oldPath, target, overwrite: false);
-            var entry = _history.Snapshot().FirstOrDefault(e => string.Equals(e.Path, oldPath, StringComparison.OrdinalIgnoreCase));
-            if (entry is not null)
+            // The intent is recorded before the file moves and removed only once the index names
+            // the new path. A crash in between is repaired on the next start, so the rename can
+            // never leave the recording unindexed with its notes and pin state lost.
+            var intentWritten = HistoryRenameJournal.Begin(_renameJournalPath(), oldPath, target, out var intentError);
+            try
             {
-                _history.Remove(oldPath);
-                entry.Path = target;
-                _history.Add(entry);
+                File.Move(oldPath, target, overwrite: false);
+            }
+            catch
+            {
+                HistoryRenameJournal.Complete(_renameJournalPath());
+                throw;
             }
 
-            IsRenaming = false;
-            StatusText = _loc["Common.Saved"];
-            if (!string.IsNullOrWhiteSpace(_history.LastSaveError))
+            var indexed = _history.TryRename(oldPath, target);
+            if (indexed)
             {
-                ErrorText = _loc["Msg.HistorySaveFailed"] + _history.LastSaveError;
+                HistoryRenameJournal.Complete(_renameJournalPath());
+                IsRenaming = false;
+                StatusText = _loc["Common.Saved"];
+                ErrorText = string.Empty;
+            }
+            else
+            {
+                // The audio was renamed; the index write did not reach the disk. The intent stays
+                // so the next start finishes the job instead of showing a missing recording.
+                IsRenaming = false;
+                StatusText = string.Empty;
+                ErrorText = _loc["Hist.RenameFailed"] +
+                            "the file was renamed but the History index could not be saved (" +
+                            (_history.LastSaveError ?? "unknown persistence failure") +
+                            "); it will be repaired on the next start.";
+            }
+
+            if (!intentWritten && !string.IsNullOrWhiteSpace(intentError))
+            {
+                ErrorText = _loc["Hist.RenameFailed"] + intentError;
             }
 
             Refresh();
@@ -405,6 +428,8 @@ public sealed class HistoryViewModel : ObservableObject
             ErrorText = _loc["Hist.RenameFailed"] + ex.Message;
         }
     }
+
+    private string _renameJournalPath() => _history.FilePath + ".rename.json";
 
     private void RequestDelete()
     {
@@ -423,13 +448,14 @@ public sealed class HistoryViewModel : ObservableObject
         if (string.Equals(_playingPath, item.Path, StringComparison.OrdinalIgnoreCase)) StopPlayback();
         if (ShellService.DeleteToRecycleBin(item.Path, out var error))
         {
-            _history.Remove(item.Path);
+            // The index entry is retired in one write. When that write fails the entry stays and the
+            // file shows as missing, so a retry (or the next start) can still reconcile it.
+            var retired = _history.TryRemove(item.Path);
             StatusText = _loc["Hist.Deleted"];
-            if (!string.IsNullOrWhiteSpace(_history.LastSaveError))
-            {
-                ErrorText = _loc["Msg.HistorySaveFailed"] + _history.LastSaveError;
-            }
-
+            ErrorText = retired
+                ? string.Empty
+                : _loc["Msg.HistorySaveFailed"] + (_history.LastSaveError ?? "the index entry could not be retired") +
+                  " The recording is in the Recycle Bin; the index will be corrected on the next start.";
             Refresh();
         }
         else

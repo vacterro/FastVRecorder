@@ -467,3 +467,38 @@ repository previously carried only `README.md` without a version marker.
 | Release artifact reflects the completed surface | Verified | `Publish.ps1` now copies all four README files into the portable folder before packaging. The 0.0.6 candidate is rebuilt from the release commit (annotated tag `v0.0.6` points at it): 346 entries including `README.md`, `README.ee.md`, `README.ded.md` and `README.ja.md`, verified entry-by-entry against `publish-manifest.json`; exact ZIP and executable SHA-256 values are recorded in `release/SHA256SUMS.txt` and the T-14 VERIFY LOG event |
 | Tag and release commit agree | Verified | The previously unpublished local annotated tag `v0.0.6` was moved from `1d707b3` to the release commit so `saipen ship --dry-run` no longer reports `TAG_CONFLICT`. Remote publication is blocked only by missing credentials: `git push --dry-run` cannot read a GitHub username on this host and `gh` is unauthenticated (HTTP 401), so branch/tag push and asset upload remain pending operator credentials |
 | Engine untouched | Verified | No file under `C:/ProgramData/SAI/SAIPEN` was edited; T-14 is resolved entirely inside the repository by completing the documented release surface |
+
+## 25. Ownership, counters and rename transactions (0.0.6 / SAIHANDOFF-8)
+
+Scope: the remaining file-ownership, transaction-integrity, persistence and release-provenance
+boundaries. No unrelated feature was added; the existing `OwnedFile`, `FileIdentity`,
+`VerifiedAudioFile`, `HistoryStore` and `RecordingJournal` contracts were extended rather than
+replaced.
+
+| Requirement | Status | Evidence |
+|---|---|---|
+| A recording name reserves its canonical receipt and backup | Verified | `FileNamer.Reserve` creates both the `.wav.part` and the canonical receipt with `CreateNew`; `Reserve_CreatesBothThePartAndTheReceipt`, `RecreatedCanonicalSidecar_KeepsTheReservedNameFree`, `ReservedName_AlsoAvoidsAnExistingReceiptBackup` |
+| Initial sidecar creation never replaces an unrelated document | Verified | `UnrelatedCanonicalDocument_IsNeverReplaced`, `UnrelatedBackupDocument_IsPreservedByAnUpdate` (byte-for-byte assertions) |
+| An existing receipt is updated only for the same transaction | Verified | `ForeignValidReceipt_IsRefusedAndPreserved`, `CompetingReceipt_DoesNotInheritOwnershipFromThePathname`; classification is `Missing/Owned/Conflicting/Malformed/Unreadable/Blocked` |
+| A replacement between classification and mutation is preserved | Verified | `RecoverySidecar.BeforeMutationHook` swaps the file after classification; `ReplacementBetweenClassificationAndMutation_IsPreserved` asserts the write is refused and the replacement bytes survive |
+| Malformed receipt bytes are never destroyed | Verified | `MalformedReceiptWithValuableBytes_IsPreserved` (write and retirement both refuse) |
+| Receipt generations are protected and recoverable | Verified | `OwnedReceiptUpdate_KeepsThePreviousGenerationInTheBackup`, `DamagedPrimary_FallsBackToThePreviousGeneration` |
+| Retirement only removes owned generations | Verified | `RetirementRemovesOnlyTheOwnedGeneration`, `RetirementRefusesAReceiptForAnotherTransaction`, `HardLinkedReceipt_IsRefusedForWriteAndRetirement` |
+| Pathname-based destructive cleanup is bound to object identity | Verified | `TryDeleteReservedPart`/reserved receipt identities, `VerifiedAudioFile` handle-bound deletion, `DestructiveBoundaryTests.ReplacementImmediatelyAfterRename_IsPreservedAndNeverIndexed` |
+| A recovered output is verified as the published object | Verified | The `VerifiedAudioFile` opened on the temporary survives `File.Move`; `VerifyPublished` and `MatchesPcm` read through that handle; `publishedOutput.IsStillAt(outputPath)` refuses to index a replaced name |
+| Foreign receipts survive a reconciled recovery | Verified | `ForeignReceiptAtTheRetirementName_IsPreservedByAReconciledRecovery` |
+| Journal-only durability still publishes and indexes | Verified | `JournalOnlyDurability_StillPublishesAndIndexesTheRecording` (canonical receipt held exclusively) |
+| Both receipt routes unavailable keeps the verified part | Verified | `BothReceiptRoutesUnavailable_KeepsTheVerifiedPartForRecovery` (read-only journal + occupied fallback name) |
+| Ordinary success leaves no receipt residue | Verified | `CompletedRecording_RetiresItsOwnReceiptsAndLeavesNoResidue` |
+| The startup probe cannot overwrite or delete user bytes | Verified | `PortableProbe_LeavesAPreexistingProbeLikeFileUntouched`, `PortableProbe_LeavesNoResidueAfterSuccess`, `ReadOnlyPortableRoot_IsNonMutating` |
+| Counter documents follow the persistence-safety contract | Verified | `CorruptPrimaryWithValidBackup_UsesTheBackupAndPreservesTheDamagedBytes`, `MissingPrimaryWithUnreadableBackup_RefusesToWriteAndKeepsInMemoryUniqueness`, `ExternalValidEdit_IsMergedNotOverwritten`, `ExternalMalformedEdit_RefusesTheStaleWrite` |
+| Locked counters are retried and pending increments persist | Verified | `LockedPrimary_KeepsTheIncrementThenPersistsAfterUnlock` (restart continues at 4, not 2) |
+| Two stores on one document never reuse a value | Verified | `TwoStoresOnOneDocument_NeverAllocateTheSameValue` (external generation adopted before allocation) |
+| Counter exhaustion cannot restart the sequence | Verified | `Exhaustion_ThrowsInsteadOfRestartingTheSequence` |
+| Read-only mode and daily pruning | Verified | `ReadOnlyMode_AllocatesInMemoryOnly`, `DailyCounters_ArePrunedAfterFourteenDays` |
+| Audio is never overwritten when counters cannot persist | Verified | `FileNamer_NeverOverwritesAnExistingRecordingEvenWhenCountersCannotPersist` (creation is `CreateNew`) |
+| A History rename preserves every field in one document write | Verified | `Rename_PreservesEveryFieldAndWritesOnce` (note, pin, dates, duration, format, recovered) |
+| A failed index write after a file rename is reported as partial | Verified | `Rename_OnALockedDocument_ReportsFailureWithoutLosingTheEntry`; `HistoryViewModel` keeps `history.json.rename.json` and says the index will be repaired |
+| A crash between the file move and the index write is recovered | Verified | `RenameJournal_RollsForwardACrashAfterTheFileMove`, `RenameJournal_DiscardsTheIntentWhenTheFileNeverMoved`, `RenameJournal_KeepsTheIntentWhenBothNamesExist`, `RenameJournal_LeavesAMalformedRecordAlone` |
+| Full suite | Verified | 311/311 xUnit (163 Core + 148 Integration), 0 failed, 0 skipped, `FVR_REQUIRE_MP3=1`; command wall time 16.0 s, integration duration 11 s |
+| Publish safety | Verified | `scripts/Test-PublishSafety.ps1`: 161 passed, 0 failed, 0 skipped on Windows PowerShell 5.1.19041 |

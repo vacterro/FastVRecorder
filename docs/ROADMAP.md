@@ -1,7 +1,26 @@
 # Roadmap
 
-0.0.5 is functionally complete for the captured handoff and the follow-up reliability audits
-(SAIHANDOFF-3 and SAIHANDOFF-4). Everything below is deliberately deferred, not accidentally missing.
+0.0.6 is functionally complete: the captured handoff plus the reliability audits (SAIHANDOFF-3
+through SAIHANDOFF-8). Everything below is deliberately deferred, not accidentally missing.
+
+## Completed in 0.0.6
+
+1. **History cannot be destroyed by a transient lock or a bad write** — mechanical read state,
+   `history.json.corrupt` preservation, never rotating a damaged primary over a valid backup,
+   merge-on-external-change, refuse-on-malformed.
+2. **Receipt ownership** — the recording name reserves its beside-the-audio receipt and its
+   backup; a receipt is created only when the name is free and updated only for the same
+   transaction, through the handle that was classified.
+3. **Identity-bound destructive boundaries** — part files, encoder temporaries, recovered outputs
+   and sidecars are deleted through file-object identity, so a pathname replacement keeps its
+   bytes; a recovered output is verified through the handle that survived publication and is
+   rechecked at its name before indexing.
+4. **Non-destructive startup probe** — exclusive, uniquely named, identity-cleaned.
+5. **Counter persistence contract** — damaged/unreadable documents preserved, external
+   generations merged before allocation, pending increments retained, exhaustion throws.
+6. **History rename transaction** — one-document index rewrite plus a roll-forward intent record.
+7. **Release truth** — `docs/RELEASE_EVIDENCE.json` records the product source subject, tag
+   object, artifact and executable digests so the claim survives `release/` cleanup.
 
 ## Candidate next steps
 

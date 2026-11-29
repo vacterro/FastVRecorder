@@ -112,7 +112,7 @@ public sealed class OwnedFile : IDisposable
     public bool TryDelete()
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
-        if (!FileDispositionInfoEx.TrySet(_handle, deletePending: true))
+        if (!TrySetDeletePending(_handle))
         {
             _lastAttemptError = new Win32Exception(Marshal.GetLastWin32Error()).Message;
             return false;
@@ -121,6 +121,10 @@ public sealed class OwnedFile : IDisposable
         Dispose();
         return true;
     }
+
+    /// <summary>Arms delete-on-close on a handle this process owns. Shared with <see cref="GuardedFile"/>.</summary>
+    internal static bool TrySetDeletePending(SafeFileHandle handle) =>
+        FileDispositionInfoEx.TrySet(handle, deletePending: true);
 
     /// <summary>Closes the handle without arming any disposition, so the file stays in place.</summary>
     public void Dispose()

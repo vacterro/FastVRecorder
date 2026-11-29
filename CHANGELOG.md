@@ -4,6 +4,38 @@ All notable changes to FastVRecorder are recorded here.
 
 ## 0.0.6 — transaction identity and receipt convergence (T-21)
 
+### Ownership, counters and rename safety (SAIHANDOFF-8)
+- **A recording name now reserves its receipt too.** `FileNamer.Reserve` creates the `.wav.part`
+  and the canonical `<name>.wav.recovery.json` with `CreateNew` in the same attempt, and never
+  picks a name whose receipt or receipt backup already exists. An unrelated document at either
+  name keeps its bytes; the recorder takes the next free name instead.
+- **Receipts are classified, never assumed.** A receipt is only created when the name is free and
+  only updated when the bytes behind the handle prove the same transaction (`RecordingId` and
+  `PartPath`). Foreign documents, other transactions' receipts, damaged bytes, reparse points and
+  multi-linked files are reported and preserved. Updates are written through the handle that was
+  classified, so a replacement in that window is neither truncated nor replaced, and the previous
+  generation is kept in `.bak` for recovery.
+- **Destructive boundaries bind to objects.** Sidecar retirement, empty-reservation cleanup,
+  encoder temporaries and recovered outputs are deleted through the identity of the object that
+  was created and verified. A recovered output is verified through the handle that survived its
+  publication, rechecked at the published name before indexing, and a replacement is never indexed
+  or deleted. Failure markers are only rewritten when they already hold a marker this application
+  wrote.
+- **The writability probe cannot overwrite anything.** The startup probe is created exclusively
+  under a unique name and cleaned up by identity; the predictable PID-only name is gone.
+- **Counter persistence follows the History/journal contract.** A damaged `counters.json` is kept
+  as `counters.json.corrupt` and never rotated over a good backup; an unreadable primary refuses
+  writes until access returns; a newer valid document is merged with `max` per key before the next
+  value is allocated; increments survive a failed write in memory; exhaustion throws instead of
+  restarting the sequence.
+- **History rename is one transaction.** `HistoryStore.TryRename` rewrites the entry in a single
+  document write, preserving notes, pin state, dates, duration, format and recovered state. A
+  `history.json.rename.json` intent written before the file move is rolled forward on the next
+  start, so a crash between the rename and the index write cannot lose the entry. A failed index
+  write after a successful file rename is reported as partial, not as success.
+- **Recycle-bin deletion reports index trouble.** A delete whose index write fails now says so
+  instead of leaving a stale entry silently behind.
+
 ### Audio identity
 - A completed segment's PCM payload is hashed before publication. The receipt carries the exact
   `SourceWavSha256`, and a WAV candidate must still match it before it can be indexed as this

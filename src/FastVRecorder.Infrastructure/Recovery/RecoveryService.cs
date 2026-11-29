@@ -62,6 +62,13 @@ public sealed class RecoveryService
     /// </summary>
     internal Action<string>? StageHook;
 
+    /// <summary>
+    /// Test seam: invoked with the recovered output path immediately after the publication rename,
+    /// so a test can prove that a competing file replacing the publication is neither indexed nor
+    /// deleted.
+    /// </summary>
+    internal Action<string>? OutputPublishedHook;
+
     private void Stage(string stage) => StageHook?.Invoke(stage);
 
     // Recovery is a startup housekeeping task, not a filesystem crawler: bound both dimensions
@@ -718,7 +725,7 @@ public sealed class RecoveryService
 
         foreach (var sidecar in sidecars)
         {
-            if (!TryDeleteReceipt(sidecar.Path))
+            if (!TryDeleteReceipt(sidecar.Path, sidecar.Metadata))
             {
                 _log.Warn("A reconciled recording-folder receipt could not be retired; it will be retried: " + sidecar.Path);
                 report.Failed.Add(new RecoveryFailure
@@ -1276,7 +1283,7 @@ public sealed class RecoveryService
             return false;
         }
 
-        if (!TryDeleteReceipt(sidecarPath))
+        if (!TryDeleteReceipt(sidecarPath, metadata))
         {
             _log.Warn("A reconciled recording-folder receipt could not be retired; it will be retried: " + sidecarPath);
             return false;
@@ -1668,12 +1675,12 @@ public sealed class RecoveryService
                 _log.Debug("Partial already recovered: " + partPath);
                 if (EnsureIndexed(marker.RecoveredPath!, partPath, created, dataBytes, format, report))
                 {
-                    if (_journal.Remove(partPath)) TryRetireSidecar(metaPath);
+                    if (_journal.Remove(partPath)) TryRetireSidecar(metaPath, partPath);
                 }
 
                 // The source produced a verified recovered output; any earlier failure receipt
                 // is stale even when indexing still has to be retried.
-                TryDelete(unrecoverableMarker);
+                TryDeleteAppMarker(unrecoverableMarker);
                 return null;
             }
 
@@ -1686,10 +1693,10 @@ public sealed class RecoveryService
         {
             if (EnsureIndexed(metadata.RecoveredPath, partPath, created, dataBytes, format, report))
             {
-                if (_journal.Remove(partPath)) TryRetireSidecar(metaPath);
+                if (_journal.Remove(partPath)) TryRetireSidecar(metaPath, partPath);
             }
 
-            TryDelete(unrecoverableMarker);
+            TryDeleteAppMarker(unrecoverableMarker);
             return null;
         }
 
@@ -1707,7 +1714,10 @@ public sealed class RecoveryService
         var adoptedPath = TryAdoptExistingOutput(directory, stem, format, dataBytes, expectedPcmSha256);
         string? outputPcmSha256 = null;
         long written;
-        var createdOutput = false;
+        // The output this call created, held by object identity. Failure branches delete through
+        // this handle, so a replacement at the published name keeps its own bytes.
+        VerifiedAudioFile? publishedOutput = null;
+        var movedOutput = false;
         if (adoptedPath is not null)
         {
             outputPath = adoptedPath;
@@ -1765,6 +1775,27 @@ public sealed class RecoveryService
                 // reuse the verified identity instead of reading the payload a third time.
                 outputPcmSha256 = temporaryPcmSha256;
 
+                // Bind the temporary's exact object before the rename. The same handle then covers
+                // the published object: the identity check survives the move, and every later
+                // delete or content check addresses these bytes, not the name they now carry.
+                var temporaryFileSha256 = AudioIdentity.TryFileSha256(temporary);
+                if (temporaryFileSha256 is null)
+                {
+                    Fail(partPath, "The recovered WAV could not be bound to a file identity.", unrecoverableMarker, report, permanent: false);
+                    return null;
+                }
+
+                var verified = VerifiedAudioFile.TryOpen(temporary, temporaryFileSha256);
+                if (verified is null)
+                {
+                    Fail(partPath, "The recovered WAV could not be held for publication: " +
+                                   (VerifiedAudioFile.LastAttemptError ?? "unknown identity failure"),
+                        unrecoverableMarker, report, permanent: false);
+                    return null;
+                }
+
+                publishedOutput = verified;
+
                 var finalPath = outputPath;
                 if (File.Exists(finalPath))
                 {
@@ -1773,40 +1804,52 @@ public sealed class RecoveryService
 
                 File.Move(temporary, finalPath, overwrite: false);
                 outputPath = finalPath;
-                createdOutput = true;
+                movedOutput = true;
+                OutputPublishedHook?.Invoke(finalPath);
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
             {
                 // A locked/removed/malformed volume is transient: keep the journal and retry later.
                 _log.Warn($"Recovery I/O failed for {partPath}; the partial file and journal were kept: {ex.Message}");
                 report.Failed.Add(new RecoveryFailure { Path = partPath, Error = "Transient recovery failure: " + ex.Message });
+                TryDiscard(publishedOutput);
                 return null;
             }
             finally
             {
+                if (!movedOutput)
+                {
+                    // Never leaves a half-published output behind; a replacement keeps its bytes.
+                    TryDiscard(publishedOutput);
+                }
+
                 TryDelete(temporary);
             }
         }
 
-        if (!WavVerifier.Verify(outputPath, format, written, out var resultVerifyError))
+        if (!VerifyPublished(publishedOutput, outputPath, format, written, out var resultVerifyError))
         {
             Fail(partPath, "Recovered WAV failed final verification: " + resultVerifyError, unrecoverableMarker, report, permanent: false);
-            if (createdOutput) TryDelete(outputPath);
+            TryDiscard(publishedOutput);
             return null;
         }
 
-        if (!CanReadAudio(outputPath, out var resultReadError))
+        // Read-back through a codec needs its own share mode; the published object is already held
+        // read+delete by this call, so that check was performed on the same bytes before the move.
+        // An adopted output is not held and is still verified through the path here.
+        if (publishedOutput is null && !CanReadAudio(outputPath, out var resultReadError))
         {
             Fail(partPath, "Recovered WAV cannot be read back: " + resultReadError, unrecoverableMarker, report, permanent: false);
-            if (createdOutput) TryDelete(outputPath);
             return null;
         }
 
         if (outputPcmSha256 is null ||
-            !string.Equals(outputPcmSha256, expectedPcmSha256, StringComparison.Ordinal))
+            !string.Equals(outputPcmSha256, expectedPcmSha256, StringComparison.Ordinal) ||
+            (publishedOutput is not null &&
+             !publishedOutput.MatchesPcm(WavHeader.HeaderLength(format), written, expectedPcmSha256)))
         {
             Fail(partPath, "Recovered WAV identity changed before publication.", unrecoverableMarker, report, permanent: false);
-            if (createdOutput) TryDelete(outputPath);
+            TryDiscard(publishedOutput);
             return null;
         }
 
@@ -1818,7 +1861,18 @@ public sealed class RecoveryService
             // while it was read. Never publish a mixed snapshot and never write a permanent
             // receipt that would hide the live bytes.
             Fail(partPath, "The partial file changed during recovery; the recovered output was discarded.", unrecoverableMarker, report, permanent: false);
-            if (createdOutput) TryDelete(outputPath);
+            TryDiscard(publishedOutput);
+            return null;
+        }
+
+        if (publishedOutput is not null && !publishedOutput.IsStillAt(outputPath))
+        {
+            // The name no longer resolves to the bytes this call published and verified: indexing
+            // it would attribute a competing file to this recording. The part stays recoverable and
+            // the competing file keeps its bytes.
+            Fail(partPath, "The published output was replaced before it could be indexed; the part was kept.",
+                unrecoverableMarker, report, permanent: false);
+            TryDiscard(publishedOutput);
             return null;
         }
 
@@ -1829,7 +1883,7 @@ public sealed class RecoveryService
         // the transaction can be closed, never whether the recovered file is kept.
         var indexed = EnsureIndexed(outputPath, partPath, created, written, format, report);
         // Publication is verified; the failure receipt (if any) no longer describes this part.
-        TryDelete(unrecoverableMarker);
+        TryDeleteAppMarker(unrecoverableMarker);
 
         var metaWritten = false;
         if (metadata is not null)
@@ -1839,7 +1893,13 @@ public sealed class RecoveryService
             metadata.RecoveryError = null;
             metadata.SourceLength = partLength;
             metadata.SourceDataSha256 = outputPcmSha256;
-            metaWritten = TryWriteJson(metaPath, metadata, overwrite: true);
+            // Same ownership contract as the recorder: only this transaction's valid receipt may
+            // be updated, and an unrelated document at the receipt name is preserved.
+            metaWritten = RecoverySidecar.TryWrite(metaPath, metadata, out var metaError);
+            if (!metaWritten)
+            {
+                _log.Warn("The recovery receipt could not be updated; it was preserved: " + metaPath + " " + metaError);
+            }
         }
 
         var markerWritten = TryWriteJson(markerPath, new
@@ -1851,11 +1911,15 @@ public sealed class RecoveryService
             dataBytes = written,
             sourceLength = partLength,
             dataSha256 = outputPcmSha256,
-        }, overwrite: true);
+        }, out var markerError, overwrite: true);
+        if (!markerWritten)
+        {
+            _log.Warn("The recovery marker could not be written: " + markerPath + " " + markerError);
+        }
 
         if (indexed && (markerWritten || metaWritten))
         {
-            if (_journal.Remove(partPath)) TryRetireSidecar(metaPath);
+            if (_journal.Remove(partPath)) TryRetireSidecar(metaPath, partPath);
         }
         else
         {
@@ -1874,6 +1938,7 @@ public sealed class RecoveryService
 
         // Never delete a file merely because recovery metadata references it. The part itself is
         // preserved for diagnosis; only the newly created/adopted recovered output is published.
+        publishedOutput?.Dispose();
 
         return new RecoveredItem
         {
@@ -2329,7 +2394,45 @@ public sealed class RecoveryService
             sourceSampleSha256 = fingerprint.SampleSha256,
             sourceHeaderSha256 = fingerprint.HeaderSha256,
             fingerprintVersion = 1,
-        }, overwrite: true);
+        }, overwrite: true, appReserved: true);
+    }
+
+    /// <summary>
+    /// Structural verification of the object that will be indexed. When the caller holds the
+    /// published object, the bytes are checked through that handle, so a replacement at the
+    /// pathname cannot make an unrelated file look like the published recording.
+    /// </summary>
+    private static bool VerifyPublished(
+        VerifiedAudioFile? published,
+        string outputPath,
+        TargetFormat format,
+        long written,
+        out string? error)
+    {
+        error = null;
+        if (published is null) return WavVerifier.Verify(outputPath, format, written, out error);
+        try
+        {
+            var stream = published.Stream;
+            stream.Position = 0;
+            return WavVerifier.Verify(stream, format, written, out error);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ObjectDisposedException)
+        {
+            error = ex.Message;
+            return false;
+        }
+    }
+
+    /// <summary>
+    /// Removes a recovered output this call created, by object identity, and always closes the
+    /// handle. A replacement at the published name keeps its own bytes.
+    /// </summary>
+    private static void TryDiscard(VerifiedAudioFile? published)
+    {
+        if (published is null) return;
+        try { published.TryDelete(); } catch { /* best effort */ }
+        published.Dispose();
     }
 
     private static bool CanReadAudio(string path, out string? error)
@@ -2429,36 +2532,132 @@ public sealed class RecoveryService
 
     private static RecoveryMetadata? TryReadMetadata(string path)
     {
-        var text = AtomicFile.TryReadAllText(path);
-        if (text is null) return null;
-        try
+        var metadata = RecoverySidecar.TryReadLatest(path, out var error, out var fromBackup);
+        if (fromBackup && metadata is not null)
         {
-            return JsonSerializer.Deserialize<RecoveryMetadata>(text, Json);
+            // A damaged primary never hides the previous generation; callers only need the claims.
+            metadata.Revision = Math.Max(metadata.Revision, 0);
         }
-        catch (JsonException)
-        {
-            return null;
-        }
+
+        _ = error;
+        return metadata;
     }
 
-    private static bool TryWriteJson(string path, object value, bool overwrite = false)
+    /// <param name="appReserved">
+    /// True for a marker name this application alone owns beside its own partial file
+    /// (<c>.unrecoverable.json</c>). Those markers are advisory state, not documents, and the
+    /// established contract reuses them; any other marker name is only rewritten when it already
+    /// holds a marker this application wrote.
+    /// </param>
+    private static bool TryWriteJson(string path, object value, bool overwrite = false, bool appReserved = false) =>
+        TryWriteJson(path, value, out _, overwrite, appReserved);
+
+    private static bool TryWriteJson(string path, object value, out string? error, bool overwrite = false, bool appReserved = false)
+    {
+        error = null;
+        var bytes = System.Text.Encoding.UTF8.GetBytes(JsonSerializer.Serialize(value, Json));
+
+        using var created = GuardedFile.TryCreateNew(path, out var createError);
+        if (created is not null)
+        {
+            if (WriteMarker(created, bytes)) return true;
+            error = "the marker could not be written through the created handle";
+            return false;
+        }
+
+        if (!overwrite)
+        {
+            if (File.Exists(path)) return true;
+            error = createError;
+            return false;
+        }
+
+        using var file = GuardedFile.TryOpenExisting(path, GuardedAccess.ReadWrite, out var openError);
+        if (file is null)
+        {
+            error = "the marker path could not be opened: " + openError;
+            return false;
+        }
+
+        if (!appReserved && !IsAppMarker(file.Stream))
+        {
+            error = "the marker name holds an unrelated document; it was preserved";
+            return false;
+        }
+
+        if (WriteMarker(file, bytes)) return true;
+        error = "the marker could not be written through its handle";
+        return false;
+    }
+
+    private static bool WriteMarker(GuardedFile file, byte[] bytes)
     {
         try
         {
-            if (overwrite && File.Exists(path) && IsReparsePoint(path))
-            {
-                // Never write through a planted marker symlink.
-                return false;
-            }
-
-            if (!overwrite && File.Exists(path)) return true;
-            AtomicFile.WriteAllText(path, JsonSerializer.Serialize(value, Json));
+            var stream = file.Stream;
+            stream.Position = 0;
+            stream.SetLength(0);
+            stream.Write(bytes, 0, bytes.Length);
+            stream.Flush(flushToDisk: true);
             return true;
         }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or NotSupportedException)
         {
             // Markers are advisory, but recovery still needs to know whether the receipt landed.
             return false;
+        }
+    }
+
+    /// <summary>
+    /// True only for the JSON object shape this application writes to a recovery marker. Used as
+    /// the ownership test before a marker may be rewritten or removed.
+    /// </summary>
+    private static bool IsAppMarker(Stream stream)
+    {
+        try
+        {
+            stream.Position = 0;
+            using var reader = new StreamReader(stream, System.Text.Encoding.UTF8, detectEncodingFromByteOrderMarks: true, 4096, leaveOpen: true);
+            var text = reader.ReadToEnd();
+            stream.Position = 0;
+            using var document = JsonDocument.Parse(text);
+            if (document.RootElement.ValueKind != JsonValueKind.Object) return false;
+            foreach (var property in document.RootElement.EnumerateObject())
+            {
+                if (property.Name is "recoveredPath" or "sourcePart" or "fingerprintVersion"
+                    or "sourceSampleSha256" or "failedAtUtc")
+                {
+                    return true;
+                }
+            }
+
+            return false;
+        }
+        catch (Exception ex) when (ex is JsonException or IOException or UnauthorizedAccessException or NotSupportedException)
+        {
+            stream.Position = 0;
+            return false;
+        }
+    }
+
+    /// <summary>
+    /// Removes a failure marker beside this application's own partial file. The name is reserved
+    /// for that advisory state, so a damaged or legacy marker is replaced/removed as before.
+    /// </summary>
+    private void TryDeleteAppMarker(string path)
+    {
+        try
+        {
+            using var file = GuardedFile.TryOpenExisting(path, GuardedAccess.ReadDelete, out _);
+            if (file is null) return;
+            if (!file.TryDelete())
+            {
+                _log.Warn("A recovery marker could not be removed; it was kept: " + path);
+            }
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or NotSupportedException)
+        {
+            // Best effort: a surviving marker is advisory.
         }
     }
 
@@ -2475,33 +2674,50 @@ public sealed class RecoveryService
     }
 
     /// <summary>
-    /// Retires an app-owned receipt (and the previous-generation backup the atomic sidecar write
-    /// keeps) and reports whether both are really gone.
+    /// Retires an app-owned receipt (and the previous-generation backup the sidecar contract keeps)
+    /// and reports whether both are really gone. Only a receipt that proves the named transaction
+    /// is deleted; a replacement, a foreign document, damaged bytes or a link is preserved.
     /// </summary>
-    private static bool TryDeleteReceipt(string path)
+    private static bool TryDeleteReceipt(string path, RecoveryMetadata expected)
     {
-        try
-        {
-            if (File.Exists(path)) File.Delete(path);
-            var backup = path + ".bak";
-            if (File.Exists(backup)) File.Delete(backup);
-            return !File.Exists(path) && !File.Exists(backup);
-        }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
-        {
-            return false;
-        }
+        return RecoverySidecar.TryDelete(path, expected, out _);
     }
 
     /// <summary>
     /// Retires a recording-folder transaction receipt only after the transaction is durably
-    /// reconciled. Headerless/stray files are never touched.
+    /// reconciled. Headerless/stray files and receipts for another transaction are never touched.
     /// </summary>
-    private void TryRetireSidecar(string? sidecarPath)
+    private void TryRetireSidecar(string? sidecarPath, string partPath)
     {
         if (string.IsNullOrWhiteSpace(sidecarPath)) return;
         if (!sidecarPath.EndsWith(FileNamer.MetaSuffix, StringComparison.OrdinalIgnoreCase)) return;
-        TryDelete(sidecarPath);
-        TryDelete(sidecarPath + ".bak");
+
+        var probe = RecoverySidecar.Probe(sidecarPath, expected: null);
+        if (probe.Ownership == ReceiptOwnership.Missing) return;
+        if (probe.Ownership != ReceiptOwnership.Owned || probe.Metadata is null ||
+            !SameFullPath(probe.Metadata.PartPath, partPath))
+        {
+            _log.Warn("A recording-folder receipt is not owned by the reconciled transaction; it was preserved: " +
+                      sidecarPath + " " + (probe.Error ?? string.Empty));
+            return;
+        }
+
+        if (!RecoverySidecar.TryDelete(sidecarPath, probe.Metadata, out var error))
+        {
+            _log.Warn("A reconciled recording-folder receipt could not be retired; it will be retried: " + sidecarPath + " " + error);
+        }
+    }
+
+    private static bool SameFullPath(string? left, string? right)
+    {
+        if (string.IsNullOrWhiteSpace(left) || string.IsNullOrWhiteSpace(right)) return false;
+        try
+        {
+            return string.Equals(Path.GetFullPath(left), Path.GetFullPath(right), StringComparison.OrdinalIgnoreCase);
+        }
+        catch (Exception ex) when (ex is ArgumentException or NotSupportedException or PathTooLongException)
+        {
+            return string.Equals(left, right, StringComparison.OrdinalIgnoreCase);
+        }
     }
 }

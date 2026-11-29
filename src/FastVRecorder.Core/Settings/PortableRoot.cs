@@ -1,5 +1,7 @@
 namespace FastVRecorder.Core.Settings;
 
+using FastVRecorder.Core.Files;
+
 /// <summary>
 /// Resolves all application paths relative to the folder that contains the executable
 /// (never the process working directory), so the whole folder can be moved.
@@ -50,22 +52,48 @@ public sealed class PortableRoot
         return full;
     }
 
-    /// <summary>Checks whether the configuration folder is writable (read-only media etc.).</summary>
+    /// <summary>
+    /// Checks whether the configuration folder is writable (read-only media etc.) without ever
+    /// replacing a file that is already there: the probe is created exclusively under a unique
+    /// name, and only the object this call created is removed again.
+    /// </summary>
     public bool CanWriteConfig(out string? error)
     {
         try
         {
             Directory.CreateDirectory(ConfigDir);
-            var probe = Path.Combine(ConfigDir, $".write-probe-{Environment.ProcessId}");
-            File.WriteAllText(probe, "ok");
-            File.Delete(probe);
-            error = null;
-            return true;
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
             error = $"The portable folder {Root} is read-only ({ex.Message}). Settings and history cannot be saved; move FastVRecorder to a writable folder.";
             return false;
         }
+
+        // The process id alone is predictable: two instances, or a user file that happens to carry
+        // that name, must never collide with the probe.
+        var probe = Path.Combine(ConfigDir, $".write-probe-{Environment.ProcessId}-{Guid.NewGuid():N}");
+        FileIdentity? identity = null;
+        try
+        {
+            using var stream = new FileStream(probe, FileMode.CreateNew, FileAccess.Write, FileShare.None, 1, FileOptions.None);
+            identity = OwnedFile.TryGetIdentity(stream.SafeFileHandle);
+            stream.WriteByte(1);
+            stream.Flush(flushToDisk: true);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            error = $"The portable folder {Root} is read-only ({ex.Message}). Settings and history cannot be saved; move FastVRecorder to a writable folder.";
+            return false;
+        }
+
+        if (identity is { } probeIdentity)
+        {
+            // Identity-bound cleanup: a replacement at the probe name keeps its own bytes.
+            using var owned = OwnedFile.TryOpen(probe, probeIdentity);
+            owned?.TryDelete();
+        }
+
+        error = null;
+        return true;
     }
 }

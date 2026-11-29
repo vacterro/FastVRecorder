@@ -459,8 +459,20 @@ public sealed class RecordingEngine : IDisposable
         {
             if (writer is null || writer.DataBytes == 0)
             {
-                TryDelete(target.PartPath);
-                TryDelete(target.MetaPath);
+                // The reserved pair belongs to this failed start; both are removed by identity so
+                // a replacement at either name is never deleted.
+                TryDeleteReservedPart(target);
+                if (!target.ReceiptWritten && target.ReceiptIdentity is { } receiptIdentity)
+                {
+                    // The receipt never held a generation: delete the empty reservation itself.
+                    using var reservedReceipt = OwnedFile.TryOpen(target.MetaPath, receiptIdentity);
+                    reservedReceipt?.TryDelete();
+                }
+                else
+                {
+                    RetireReceipts(new[] { target.MetaPath, target.MetaPath + ".bak" }, target.PartPath);
+                }
+
                 _journal.Remove(target.PartPath);
             }
             else if (!committed)
@@ -1163,7 +1175,7 @@ public sealed class RecordingEngine : IDisposable
             }
             finally
             {
-                if (temporaryPath is not null) TryDeleteFile(temporaryPath);
+                if (temporaryPath is not null) TryDeleteEncoderTemporary(temporaryPath, encodedSha256);
             }
         }
 
@@ -1196,10 +1208,11 @@ public sealed class RecordingEngine : IDisposable
         string? encodedSha256,
         out long revision)
     {
-        var metadata = RecoverySidecar.TryRead(segment.MetaPath, out var readError) ?? NewSegmentMetadata(segment);
+        var metadata = RecoverySidecar.TryReadLatest(segment.MetaPath, out var readError, out var fromBackup)
+                       ?? NewSegmentMetadata(segment);
         if (readError is not null)
         {
-            NoteDurability("The recording sidecar could not be read; the central journal remains authoritative. " + readError);
+            NoteDurability("The recording sidecar could not be read cleanly; the central journal remains authoritative. " + readError);
         }
 
         revision = AudioIdentity.NextRevision(Math.Max(metadata.Revision, FindJournalRevision(segment.PartPath)));
@@ -1300,24 +1313,39 @@ public sealed class RecordingEngine : IDisposable
 
     private bool RetireSegmentSidecar(SegmentInfo segment)
     {
+        var directory = Path.GetDirectoryName(segment.WavPath)!;
         var paths = new[]
         {
             segment.MetaPath,
             segment.MetaPath + ".bak",
-            Path.Combine(Path.GetDirectoryName(segment.WavPath)!, segment.BaseName + "-" + _recordingId[..8] + ".recovery.json"),
-            Path.Combine(Path.GetDirectoryName(segment.WavPath)!, segment.BaseName + "-" + _recordingId[..8] + ".recovery.json.bak"),
+            Path.Combine(directory, segment.BaseName + "-" + _recordingId[..8] + ".recovery.json"),
+            Path.Combine(directory, segment.BaseName + "-" + _recordingId[..8] + ".recovery.json.bak"),
         };
+        return RetireReceipts(paths, segment.PartPath);
+    }
+
+    /// <summary>
+    /// Removes only receipts that prove they belong to this transaction. A replaced, foreign,
+    /// damaged or linked document at any of these names is preserved and reported, so retirement
+    /// can never delete somebody else's bytes.
+    /// </summary>
+    private bool RetireReceipts(IReadOnlyList<string> paths, string partPath)
+    {
         var retired = true;
         foreach (var path in paths)
         {
-            try
+            if (path.EndsWith(".bak", StringComparison.OrdinalIgnoreCase) &&
+                File.Exists(path[..^".bak".Length]))
             {
-                if (File.Exists(path)) File.Delete(path);
+                // The backup travels with its primary: retiring the primary removes it, and a
+                // backup whose primary is already gone is checked on its own.
+                continue;
             }
-            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+
+            if (!RecoverySidecar.TryDeleteByTransaction(path, _recordingId, partPath, out var error))
             {
                 retired = false;
-                _log.Warn("A recovery sidecar could not be retired; the next launch will reconcile it: " + path + " " + ex.Message);
+                _log.Warn("A recovery sidecar could not be retired; the next launch will reconcile it: " + path + " " + error);
             }
         }
 
@@ -1364,6 +1392,20 @@ public sealed class RecordingEngine : IDisposable
     }
 
     /// <summary>
+    /// Removes a private encoder temporary. When its encoded identity is known the delete is
+    /// handle-bound, so a replacement at that name survives. Without an identity the file is the
+    /// unique GUID-named scratch file created by this call a moment ago, and only that name is
+    /// removed.
+    /// </summary>
+    private static bool TryDeleteEncoderTemporary(string path, string? encodedSha256)
+    {
+        if (!File.Exists(path)) return true;
+        if (string.IsNullOrWhiteSpace(encodedSha256)) return TryDeleteFile(path);
+        using var verified = VerifiedAudioFile.TryOpen(path, encodedSha256);
+        return verified is not null && verified.TryDelete();
+    }
+
+    /// <summary>
     /// Removes a private encoder output that will not be published. The file object is reopened by
     /// identity and deleted by handle; a replacement at the pathname is never touched.
     /// </summary>
@@ -1374,6 +1416,29 @@ public sealed class RecordingEngine : IDisposable
         if (identity is null) return false;
         using var verified = VerifiedAudioFile.TryOpen(path, identity);
         return verified is not null && verified.TryDelete();
+    }
+
+    /// <summary>
+    /// Deletes the partial file this session reserved, by object identity: a replacement at the
+    /// pathname is preserved and reported. A missing file needs no deletion.
+    /// </summary>
+    private bool TryDeleteReservedPart(ReservedTarget target)
+    {
+        if (!File.Exists(target.PartPath)) return true;
+        if (target.PartIdentity is not { } identity)
+        {
+            _log.Warn("The reserved partial file has no recorded identity; it was preserved: " + target.PartPath);
+            return false;
+        }
+
+        using var owned = OwnedFile.TryOpen(target.PartPath, identity);
+        if (owned is null)
+        {
+            _log.Warn("The reserved partial file was replaced; it was preserved: " + target.PartPath);
+            return false;
+        }
+
+        return owned.TryDelete();
     }
 
     private void FinalizeCurrentSegment()
@@ -1404,8 +1469,16 @@ public sealed class RecordingEngine : IDisposable
         var dataBytes = writer.DataBytes;
         if (dataBytes <= 0)
         {
-            TryDelete(target.PartPath);
-            TryDelete(target.MetaPath);
+            // Nothing was recorded. Both files are the empty reservations this session created,
+            // and both are deleted by object identity so a replacement at either name survives.
+            TryDeleteReservedPart(target);
+            if (target.ReceiptIdentity is { } receiptIdentity)
+            {
+                using var reservedReceipt = OwnedFile.TryOpen(target.MetaPath, receiptIdentity);
+                if (reservedReceipt is not null) reservedReceipt.TryDelete();
+                else _log.Warn("The reserved receipt was replaced while the segment was empty; it was preserved: " + target.MetaPath);
+            }
+
             _journal.Remove(target.PartPath);
             return;
         }
@@ -1438,7 +1511,27 @@ public sealed class RecordingEngine : IDisposable
         Directory.CreateDirectory(target.Directory);
         CommitStage("receipts-before");
 
-        var metadata = RecoverySidecar.TryRead(target.MetaPath, out _) ?? BuildMetadata(target);
+        var probe = RecoverySidecar.Probe(target.MetaPath, expected: null);
+        string? receiptConflict = null;
+        RecoveryMetadata metadata;
+        if (probe.Ownership == ReceiptOwnership.Owned && probe.Metadata is not null)
+        {
+            metadata = probe.Metadata;
+        }
+        else
+        {
+            if (probe.Ownership != ReceiptOwnership.Missing)
+            {
+                // The canonical receipt name now holds something this transaction does not own.
+                // Preserve it and fall back to the journal / fallback receipt.
+                receiptConflict = probe.Error ?? "the canonical receipt is not owned by this transaction";
+                NoteDurability("The canonical recording receipt was replaced or is unreadable and was preserved (" +
+                               probe.Ownership + "); it was not overwritten. " + receiptConflict);
+            }
+
+            metadata = BuildMetadata(target);
+        }
+
         metadata.RecordingId = _recordingId;
         metadata.BaseName = target.BaseName;
         metadata.PartPath = target.PartPath;
@@ -1454,9 +1547,12 @@ public sealed class RecordingEngine : IDisposable
         // Reserve the exact final path in BOTH durable receipts BEFORE the rename. A crash
         // between the rename and the next receipt update then still tells the next launch which
         // file is the committed audio, without guessing a collision suffix.
-        var sidecarReserved = RecoverySidecar.TryWrite(target.MetaPath, metadata, out var sidecarError);
+        string? sidecarError = null;
+        var sidecarReserved = receiptConflict is null &&
+                              RecoverySidecar.TryWrite(target.MetaPath, metadata, out sidecarError);
         if (!sidecarReserved)
         {
+            sidecarError = receiptConflict ?? sidecarError;
             sidecarReserved = WriteFallbackSidecar(target, metadata, out var fallbackPath, out sidecarError);
             if (sidecarReserved && fallbackPath is not null)
             {
@@ -1511,7 +1607,7 @@ public sealed class RecordingEngine : IDisposable
         metadata.CommittedAtUtc = DateTime.UtcNow;
         metadata.UpdatedAtUtc = DateTime.UtcNow;
 
-        if (!RecoverySidecar.TryWrite(target.MetaPath, metadata, out sidecarError))
+        if (receiptConflict is null && !RecoverySidecar.TryWrite(target.MetaPath, metadata, out sidecarError))
         {
             NoteDurability("The recording sidecar could not be updated after the rename; the central journal keeps the exact committed path. " + sidecarError);
         }
@@ -1606,17 +1702,7 @@ public sealed class RecordingEngine : IDisposable
             Path.Combine(target.Directory, target.BaseName + "-" + _recordingId[..8] + ".recovery.json"),
             Path.Combine(target.Directory, target.BaseName + "-" + _recordingId[..8] + ".recovery.json.bak"),
         };
-        foreach (var path in paths)
-        {
-            try
-            {
-                if (File.Exists(path)) File.Delete(path);
-            }
-            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
-            {
-                _log.Warn("A recovery sidecar could not be retired; the next launch will reconcile it: " + path + " " + ex.Message);
-            }
-        }
+        RetireReceipts(paths, target.PartPath);
     }
 
     private void RetireJournalEntry(string partPath)
@@ -1887,13 +1973,46 @@ public sealed class RecordingEngine : IDisposable
     private void WriteMetadata(ReservedTarget target)
     {
         var metadata = BuildMetadata(target);
-        if (!RecoverySidecar.TryWrite(target.MetaPath, metadata, out var error))
+        // The receipt name was reserved with the audio name, so the first generation is written
+        // through this process's own handle. It cannot land on an unrelated document.
+        FileStream? reserved = null;
+        try
+        {
+            reserved = target.TakeReceiptStream();
+        }
+        catch (InvalidOperationException)
+        {
+            reserved = null;
+        }
+
+        bool written;
+        string? error;
+        if (reserved is not null)
+        {
+            try
+            {
+                written = RecoverySidecar.TryWriteReserved(reserved, metadata, out error);
+            }
+            finally
+            {
+                reserved.Dispose();
+            }
+        }
+        else
+        {
+            written = RecoverySidecar.TryWrite(target.MetaPath, metadata, out error);
+        }
+
+        if (!written)
         {
             // Without the beside-the-audio receipt the audio would be discoverable only through
             // the central journal. A recording whose durable local receipt cannot be created
-            // must not start as if it were fully recoverable.
+            // must not start as if it were fully recoverable, and an unrelated document at the
+            // receipt name is never replaced to make room.
             throw new IOException($"The recovery sidecar could not be written ({error}). The recording was not started.");
         }
+
+        target.ReceiptWritten = true;
     }
 
     private RecoveryMetadata BuildMetadata(ReservedTarget target) => new()
