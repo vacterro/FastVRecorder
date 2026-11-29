@@ -1,0 +1,36 @@
+{
+  "archive_ref": ".saipen/archive/source/SRC-016.md",
+  "closed_at": "2026-11-29T13:36:30Z",
+  "closure_event": null,
+  "linked_work": "T-25",
+  "receipt_id": "SRC-016",
+  "received_at": "2026-11-29T10:52:17Z",
+  "redaction": {
+    "applied": false,
+    "authoritative": false,
+    "original_sha256": "468b7bb39c0bd5c123b728a8342a71ae85d01f5c2217fce204d8294f5299f9c2",
+    "sanitized_sha256": "468b7bb39c0bd5c123b728a8342a71ae85d01f5c2217fce204d8294f5299f9c2"
+  },
+  "request_provenance": {
+    "compared_digest": "656ea7f53eeb953c41250439cd0840fecaae7c3f0be6967128fe55f3405e1740",
+    "note": "no operator carrier and no transport obligation: the stored bytes are what this session supplied, and nothing compared them with what the operator wrote",
+    "witness": "model_supplied"
+  },
+  "reread_at": "2026-11-29T13:36:30Z",
+  "schema_version": 1,
+  "sensitive": false,
+  "source_authority": {
+    "body_sha256": "468b7bb39c0bd5c123b728a8342a71ae85d01f5c2217fce204d8294f5299f9c2",
+    "mode": "exact",
+    "original_available": true
+  },
+  "source_kind": "user_instruction",
+  "source_sha256": "468b7bb39c0bd5c123b728a8342a71ae85d01f5c2217fce204d8294f5299f9c2",
+  "status": "CLOSED",
+  "storage_status": "ARCHIVED",
+  "transport": {
+    "newline_normalization": "none",
+    "source_encoding": "utf-8",
+    "transport_transform": "none"
+  }
+}

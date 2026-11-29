@@ -1,0 +1,14 @@
+{
+  "requirements": {
+    "SRC-016:R001": {
+      "actionable": true,
+      "class": "requirement",
+      "disposition": "VERIFIED",
+      "evidence": "T-25 closed with verification evidence in LOG: verify -> PASS [target: T-25] conf: high -- FVR_REQUIRE_MP3=1 dotnet test FastVRecorder.sln -c Release --nologo: 184 Core + 170 Integration passed, 0 failed, 0 skipped; powershell.exe and pwsh scripts/Test-PublishSafety.ps1: 161 passed, 0 failed, 0 skipped each; independent manifest re-hash 345/345; extracted FastVRecorder.exe 0.0.6+06777fb launched from an empty folder with config created, Alt+0 ",
+      "text": "SAIHANDOFF-9 bounded final correctness and release closure for 0.0.6",
+      "verification": "the Work this request created reached its own verification gate; see the T-25 VERIFY cycle in .saipen/LOG.md",
+      "work": "T-25"
+    }
+  },
+  "schema_version": 1
+}

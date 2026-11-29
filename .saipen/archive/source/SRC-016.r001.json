@@ -1,0 +1,14 @@
+{
+  "clauses": {
+    "SRC-016:R001": {
+      "actionable": true,
+      "class": "requirement",
+      "text": "SAIHANDOFF-9 bounded final correctness and release closure for 0.0.6"
+    }
+  },
+  "derived_at": "2026-11-29T13:36:23Z",
+  "derived_from": "SRC-016",
+  "interpretation_revision": 1,
+  "schema_version": 1,
+  "source_sha256": "468b7bb39c0bd5c123b728a8342a71ae85d01f5c2217fce204d8294f5299f9c2"
+}

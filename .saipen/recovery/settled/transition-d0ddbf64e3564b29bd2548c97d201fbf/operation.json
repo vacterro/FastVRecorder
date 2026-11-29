@@ -1,0 +1,46 @@
+{
+  "op_id": "transition-d0ddbf64e3564b29bd2548c97d201fbf",
+  "operation": "transition",
+  "created_at": "2026-11-29T13:31:54Z",
+  "agent": "saipen",
+  "project_identity": "v:\\___vac\\__k\\__code\\_py\\_fastvrecorder",
+  "project_lineage": "lineage-259f15286ad243239aa52a2616060cea",
+  "semantic_payload_hash": "53ed03c065dcb2a4",
+  "preconditions": {
+    ".saipen/STATE.md": "4e76451bbda7d1c8",
+    ".saipen/BOARD.md": "b9e785620ec9d3de",
+    ".saipen/LOG.md": "a73ed6f631e17f37"
+  },
+  "read_preconditions": {
+    ".saipen/logs": "tree-missing-v1"
+  },
+  "verification_policy": "core_fast",
+  "status": "COMMITTED",
+  "progress_index": 3,
+  "targets": [
+    {
+      "path": ".saipen/LOG.md",
+      "role": "log",
+      "action": "write",
+      "before_hash": "a73ed6f631e17f37",
+      "after_hash": "c1a48692a5c20338",
+      "applied": true
+    },
+    {
+      "path": ".saipen/BOARD.md",
+      "role": "board",
+      "action": "write",
+      "before_hash": "b9e785620ec9d3de",
+      "after_hash": "3ed25870580f4476",
+      "applied": true
+    },
+    {
+      "path": ".saipen/STATE.md",
+      "role": "state",
+      "action": "write",
+      "before_hash": "4e76451bbda7d1c8",
+      "after_hash": "35eabcba642d9bf6",
+      "applied": true
+    }
+  ]
+}
