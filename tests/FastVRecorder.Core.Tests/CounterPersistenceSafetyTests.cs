@@ -73,6 +73,11 @@ public sealed class CounterPersistenceSafetyTests : TempDirectoryTest
         Assert.Equal(CounterLoadState.DamagedPrimary, restarted.LoadState);
         Assert.Equal(2, restarted.Peek("global"));
 
+        // Loading and peeking are read-only: the witness appears only on the first leased persist.
+        Assert.False(File.Exists(CountersPath + ".corrupt"));
+
+        Assert.Equal(2, restarted.Next("global"));
+
         // The damaged bytes are kept as evidence and are never rotated into the backup slot.
         Assert.True(File.Exists(CountersPath + ".corrupt"));
         Assert.Equal(damaged, File.ReadAllText(CountersPath + ".corrupt"));
@@ -222,9 +227,101 @@ public sealed class CounterPersistenceSafetyTests : TempDirectoryTest
         restarted.EnsureLoaded();
 
         Assert.Equal(CounterLoadState.DamagedPrimary, restarted.LoadState);
+        Assert.Contains("counters.json.corrupt-1", restarted.LoadDetail);
+        // The load itself writes nothing.
+        Assert.False(File.Exists(CountersPath + ".corrupt-1"));
+
+        Assert.Equal(1, restarted.Next("global"));
+
         Assert.Equal(existingWitness, File.ReadAllText(CountersPath + ".corrupt"));
         Assert.Equal(damaged, File.ReadAllText(CountersPath + ".corrupt-1"));
         Assert.Contains("counters.json.corrupt-1", restarted.LoadDetail);
+    }
+
+    [Fact]
+    public void ReadOnlyInspectionOfDamagedCounters_CreatesNoFiles()
+    {
+        var store = NewStore();
+        Assert.Equal(1, store.Next("global"));
+        Assert.Equal(2, store.Next("global")); // a valid backup generation exists
+        File.WriteAllText(CountersPath, "{ damaged");
+        var damaged = File.ReadAllBytes(CountersPath);
+
+        var inspection = new JsonCounterStore(CountersPath, readOnly: true);
+        inspection.EnsureLoaded();
+        Assert.Equal(CounterLoadState.DamagedPrimary, inspection.LoadState);
+        Assert.Equal(2, inspection.Peek("global"));
+
+        // A read-only instance never creates a corruption witness or touches the document.
+        Assert.Equal(damaged, File.ReadAllBytes(CountersPath));
+        Assert.False(File.Exists(CountersPath + ".corrupt"));
+        Assert.False(File.Exists(CountersPath + ".corrupt-1"));
+    }
+
+    [Fact]
+    public void PeekOnAWritableStore_DoesNotCreateACorruptionWitness()
+    {
+        var store = NewStore();
+        Assert.Equal(1, store.Next("global"));
+        File.WriteAllText(CountersPath, "{ damaged");
+        var damaged = File.ReadAllBytes(CountersPath);
+
+        var inspection = NewStore();
+        Assert.Equal(1, inspection.Peek("global"));
+
+        Assert.Equal(damaged, File.ReadAllBytes(CountersPath));
+        Assert.False(File.Exists(CountersPath + ".corrupt"));
+    }
+
+    [Fact]
+    public async Task LeaseHolder_BlocksAnotherStoresWrite_AndTheIncrementPersistsLater()
+    {
+        WriteDocument("{\"global\": 1}");
+        var first = NewStore();
+        var second = NewStore();
+        using var allocated = new ManualResetEventSlim(false);
+        using var release = new ManualResetEventSlim(false);
+        var observed = 0;
+
+        JsonCounterStore.AllocationObservedHook.Value = () =>
+        {
+            if (Interlocked.Exchange(ref observed, 1) == 0)
+            {
+                allocated.Set();
+                Assert.True(release.Wait(TimeSpan.FromSeconds(10)), "The test never released the lease holder.");
+            }
+        };
+
+        try
+        {
+            var firstTask = Task.Run(() => first.Next("global"));
+            Assert.True(allocated.Wait(TimeSpan.FromSeconds(10)), "The lease holder never reached the hook.");
+            var before = ReadDocument();
+
+            // The lease holder has not persisted yet. The second store cannot acquire the lease, so
+            // it allocates in memory but must not write the shared document.
+            var secondValue = await Task.Run(() => second.Next("global")).WaitAsync(TimeSpan.FromSeconds(20));
+            Assert.Equal(1, secondValue);
+            Assert.Equal(before, ReadDocument());
+            Assert.Contains("lease", second.LastError!, StringComparison.OrdinalIgnoreCase);
+
+            release.Set();
+            Assert.Equal(1, await firstTask.WaitAsync(TimeSpan.FromSeconds(10)));
+            var afterFirst = System.Text.Json.JsonSerializer.Deserialize<Dictionary<string, int>>(ReadDocument())!;
+            Assert.Equal(2, afterFirst["global"]);
+
+            // The second store now acquires the lease, merges the external generation and persists
+            // its pending increment.
+            Assert.Equal(2, second.Next("global"));
+            var merged = System.Text.Json.JsonSerializer.Deserialize<Dictionary<string, int>>(ReadDocument())!;
+            Assert.Equal(3, merged["global"]);
+            Assert.Null(second.LastError);
+        }
+        finally
+        {
+            JsonCounterStore.AllocationObservedHook.Value = null;
+            release.Set();
+        }
     }
 
     [Fact]

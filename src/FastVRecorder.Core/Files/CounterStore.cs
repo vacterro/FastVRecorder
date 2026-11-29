@@ -64,8 +64,11 @@ public enum CounterLoadState
 ///   move backwards across processes; an unreadable or malformed one refuses the stale write.
 /// - The read-allocate-persist critical section is serialized across store instances and processes
 ///   through a bounded OS lock-file lease. When the lease cannot be acquired inside the bounded
-///   wait, allocation continues in memory and persistence still merges external generations; the
-///   file itself is always created with <c>CreateNew</c>, so existing audio is never overwritten.
+///   wait, allocation continues in memory but the shared document is never written: the increment
+///   stays pending and a later leased operation merges and persists it. The file itself is always
+///   created with <c>CreateNew</c>, so existing audio is never overwritten.
+/// - A load or a peek never writes anything, so inspecting a damaged document creates no files;
+///   the damaged bytes are copied aside only by the first leased persist.
 /// - Increments survive a failed write in memory and are persisted by the next successful write.
 /// - Exhaustion throws instead of silently restarting at 1.
 /// </summary>
@@ -79,6 +82,7 @@ public sealed class JsonCounterStore : ICounterStore
     private bool _suppressBackupOnce;
     private bool _loaded;
     private bool _preservationFailed;
+    private bool _needsPreservation;
 
     /// <summary>
     /// Test seam: runs after a value is reserved and before it is persisted. The counter lease is
@@ -111,8 +115,10 @@ public sealed class JsonCounterStore : ICounterStore
     {
         // The lease makes the read-allocate-persist section exclusive across instances and
         // processes; without it two stores can both observe the same generation and hand out the
-        // same number. Acquisition is bounded so a wedged peer never blocks recording.
-        using var lease = TryAcquireCounterLease(out _);
+        // same number. Acquisition is bounded so a wedged peer never blocks recording. When it
+        // fails the value is allocated in memory only: the shared document is not written without
+        // the lease, and the pending increment is merged by the next leased operation.
+        using var lease = TryAcquireCounterLease(out var leaseError);
         lock (_lock)
         {
             var values = LoadLocked();
@@ -129,7 +135,7 @@ public sealed class JsonCounterStore : ICounterStore
             values[key] = next + 1;
             Prune(values);
             AllocationObservedHook.Value?.Invoke();
-            PersistLocked(values);
+            PersistLocked(values, lease is not null, leaseError);
             return next;
         }
     }
@@ -231,21 +237,16 @@ public sealed class JsonCounterStore : ICounterStore
                 return _values = parsed;
             }
 
-            // Readable but damaged: keep the bytes, and never rotate them into the backup slot.
-            var preserved = PreserveCorrupt();
+            // Readable but damaged: the bytes are kept and never rotated into the backup slot. The
+            // witness copy is deferred to the first leased persist, so loading or peeking stays
+            // non-mutating even when the document is damaged.
             _suppressBackupOnce = true;
+            _needsPreservation = true;
             LoadState = CounterLoadState.DamagedPrimary;
-            if (preserved is null)
-            {
-                // Overwriting the damaged bytes would destroy the only evidence. Counters keep
-                // advancing in memory, but no document is written until the file is resolved.
-                _preservationFailed = true;
-                LoadDetail = "counters.json is damaged and its bytes could not be copied aside; no counter document will be overwritten until the file is resolved.";
-            }
-            else
-            {
-                LoadDetail = "counters.json is damaged; the damaged file was kept as " + Path.GetFileName(preserved) + ".";
-            }
+            LoadDetail = _readOnly
+                ? "counters.json is damaged; counters run read-only, so no document is written."
+                : "counters.json is damaged; the damaged file will be kept as " +
+                  Path.GetFileName(NextFreeCorruptName()) + " on the next counter update.";
 
             if (backup.State == CounterFileState.Readable && backup.Text is not null &&
                 TryParse(backup.Text) is { } fromBackup)
@@ -296,12 +297,43 @@ public sealed class JsonCounterStore : ICounterStore
             : new Dictionary<string, int>(StringComparer.Ordinal);
     }
 
-    private void PersistLocked(Dictionary<string, int> values)
+    private void PersistLocked(Dictionary<string, int> values, bool leaseHeld, string? leaseError)
     {
         if (_readOnly)
         {
             LastError = "The portable folder is read-only; counters are kept in memory.";
             return;
+        }
+
+        if (!leaseHeld)
+        {
+            // The shared document belongs to the lease holder. Allocating in memory is safe (the
+            // file itself is created with CreateNew), but writing here would race the owner.
+            LastError = (leaseError ?? "The counter lease could not be acquired.") +
+                        " The increment was kept in memory and no counter document was written.";
+            return;
+        }
+
+        if (_needsPreservation)
+        {
+            // The damaged generation is copied aside before the first write, under the lease.
+            _needsPreservation = false;
+            var preserved = PreserveCorrupt();
+            if (preserved is not null)
+            {
+                LoadDetail = "counters.json is damaged; the damaged file was kept as " + Path.GetFileName(preserved) + ".";
+            }
+            else if (!File.Exists(_path))
+            {
+                // The damaged document disappeared before it could be copied aside; there is no
+                // evidence left to overwrite, so the next generation can be written.
+                LoadDetail = "counters.json is damaged; it disappeared before it could be copied aside and a new document will be written.";
+            }
+            else
+            {
+                _preservationFailed = true;
+                LoadDetail = "counters.json is damaged and its bytes could not be copied aside; no counter document will be overwritten until the file is resolved.";
+            }
         }
 
         if (_preservationFailed)
@@ -409,12 +441,7 @@ public sealed class JsonCounterStore : ICounterStore
         {
             if (!File.Exists(_path)) return null;
 
-            var target = _path + ".corrupt";
-            for (var n = 1; n <= 1000 && (File.Exists(target) || Directory.Exists(target)); n++)
-            {
-                target = _path + ".corrupt-" + n;
-            }
-
+            var target = NextFreeCorruptName();
             if (File.Exists(target) || Directory.Exists(target)) return null;
             File.Copy(_path, target, overwrite: false);
             return target;
@@ -423,6 +450,18 @@ public sealed class JsonCounterStore : ICounterStore
         {
             return null;
         }
+    }
+
+    /// <summary>The witness name preservation would use, computed without writing anything.</summary>
+    private string NextFreeCorruptName()
+    {
+        var target = _path + ".corrupt";
+        for (var n = 1; n <= 1000 && (File.Exists(target) || Directory.Exists(target)); n++)
+        {
+            target = _path + ".corrupt-" + n;
+        }
+
+        return target;
     }
 
     private static Dictionary<string, int>? TryParse(string text)

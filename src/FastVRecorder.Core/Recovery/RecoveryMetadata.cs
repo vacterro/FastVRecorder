@@ -337,6 +337,16 @@ public static class RecoverySidecar
                         return false;
                     }
 
+                    // A newer durable generation is the truth; an older submission (a stale caller
+                    // object) would roll it back, so it is refused instead of written.
+                    if (metadata.Revision < currentMetadata.Revision)
+                    {
+                        error = "The receipt already holds a newer generation (revision " +
+                                currentMetadata.Revision + " > " + metadata.Revision +
+                                "); the older update was refused and the receipt preserved.";
+                        return false;
+                    }
+
                     WritePreviousGeneration(path, current!, currentMetadata, out warning);
                     return WriteThrough(file, bytes, out error);
                 }
@@ -534,6 +544,25 @@ public static class RecoverySidecar
                     !BelongsToSameTransaction(currentMetadata, previous))
                 {
                     warning = "The receipt backup changed between classification and update; it was preserved.";
+                    return false;
+                }
+
+                // The initial probe is not the decision: the backup may have advanced in the same
+                // transaction inside the mutation window. Its newer generation is the last durable
+                // receipt, so it is kept instead of downgraded. Same-revision divergent bytes are
+                // ambiguous and equally preserved; only byte-identical content is a safe rewrite.
+                if (currentMetadata.Revision > previous.Revision)
+                {
+                    warning = "The receipt backup now holds a newer generation than the primary (" +
+                              currentMetadata.Revision + " > " + previous.Revision +
+                              "); it was preserved and not downgraded.";
+                    return false;
+                }
+
+                if (currentMetadata.Revision == previous.Revision &&
+                    !string.Equals(current, previousText, StringComparison.Ordinal))
+                {
+                    warning = "The receipt backup holds different bytes at the same revision; it was preserved.";
                     return false;
                 }
 

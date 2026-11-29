@@ -1,5 +1,6 @@
 using System.ComponentModel;
 using System.Runtime.InteropServices;
+using System.Text;
 using Microsoft.Win32.SafeHandles;
 
 namespace FastVRecorder.Core.Files;
@@ -93,6 +94,75 @@ public sealed class GuardedFile : IDisposable
         if (!OwnedFile.TrySetDeletePending(_handle)) return false;
         Dispose();
         return true;
+    }
+
+    /// <summary>
+    /// Renames this exact file object into <paramref name="newPath"/> and never replaces an
+    /// existing object. The rename is issued on the held handle, so a pathname that was replaced
+    /// after this object was opened cannot be moved instead. A filesystem that refuses the
+    /// handle-bound rename fails with a diagnostic and leaves the object in place; there is no
+    /// silent fall back to a pathname move.
+    /// </summary>
+    public bool TryRenameTo(string newPath, out string? error)
+    {
+        error = null;
+        if (_disposed)
+        {
+            error = "The file handle is already closed.";
+            return false;
+        }
+
+        string full;
+        try
+        {
+            full = System.IO.Path.GetFullPath(newPath);
+        }
+        catch (Exception ex) when (ex is ArgumentException or NotSupportedException or PathTooLongException)
+        {
+            error = "The destination is not a valid filesystem path.";
+            return false;
+        }
+
+        var nameOffset = (int)Marshal.OffsetOf<FileRenameInformation>(nameof(FileRenameInformation.FileName));
+        var nameBytes = Encoding.Unicode.GetByteCount(full);
+        // The kernel walks the name up to the reported buffer end, not only up to FileNameLength,
+        // so the terminator slot beyond the name must exist and be zero.
+        var size = nameOffset + nameBytes + sizeof(char);
+        var buffer = Marshal.AllocHGlobal(size);
+        try
+        {
+            Marshal.Copy(new byte[size], 0, buffer, size);
+            Marshal.WriteInt32(buffer, 0, 0); // ReplaceIfExists = FALSE
+            Marshal.Copy(full.ToCharArray(), 0, buffer + nameOffset, full.Length);
+            // The layout fields after the two pointers are written through the managed struct so
+            // the pointer-sized offsets follow the process bitness without hand arithmetic.
+            var rootOffset = (int)Marshal.OffsetOf<FileRenameInformation>(nameof(FileRenameInformation.RootDirectory));
+            var lengthOffset = (int)Marshal.OffsetOf<FileRenameInformation>(nameof(FileRenameInformation.FileNameLength));
+            Marshal.WriteIntPtr(buffer, rootOffset, IntPtr.Zero);
+            Marshal.WriteInt32(buffer, lengthOffset, nameBytes);
+
+            if (NativeMethods.SetFileInformationByHandle(_handle, FileRenameInfoClass, buffer, (uint)size))
+            {
+                return true;
+            }
+
+            var code = Marshal.GetLastWin32Error();
+            error = code switch
+            {
+                ErrorFileExists or ErrorAlreadyExists => "The destination name already exists.",
+                ErrorFileNotFound or ErrorPathNotFound => "The destination folder does not exist.",
+                ErrorAccessDenied => "Access to the destination was denied.",
+                ErrorSharingViolation or ErrorLockViolation => "The file is locked by another program.",
+                ErrorInvalidParameter or ErrorNotSupported or ErrorInvalidFunction =>
+                    "The filesystem does not support a handle-bound rename; the recording was not moved.",
+                _ => new Win32Exception(code).Message,
+            };
+            return false;
+        }
+        finally
+        {
+            Marshal.FreeHGlobal(buffer);
+        }
     }
 
     public void Dispose()
@@ -207,12 +277,17 @@ public sealed class GuardedFile : IDisposable
     private const uint FileFlagOpenReparsePoint = 0x00200000;
     private const uint OpenExisting = 3;
     private const uint CreateNew = 1;
+    private const int FileRenameInfoClass = 3;
     private const int ErrorFileNotFound = 2;
     private const int ErrorPathNotFound = 3;
     private const int ErrorAccessDenied = 5;
     private const int ErrorSharingViolation = 32;
     private const int ErrorLockViolation = 33;
     private const int ErrorFileExists = 80;
+    private const int ErrorAlreadyExists = 183;
+    private const int ErrorInvalidParameter = 87;
+    private const int ErrorNotSupported = 50;
+    private const int ErrorInvalidFunction = 1;
 
     private static partial class NativeMethods
     {
@@ -229,6 +304,27 @@ public sealed class GuardedFile : IDisposable
         [DllImport("kernel32.dll", SetLastError = true)]
         [return: MarshalAs(UnmanagedType.Bool)]
         public static extern bool GetFileInformationByHandle(SafeFileHandle handle, out FileInformationByHandle info);
+
+        [DllImport("kernel32.dll", SetLastError = true)]
+        [return: MarshalAs(UnmanagedType.Bool)]
+        public static extern bool SetFileInformationByHandle(
+            SafeFileHandle handle,
+            int informationClass,
+            IntPtr information,
+            uint bufferSize);
+    }
+
+    /// <summary>
+    /// FILE_RENAME_INFO: the variable-length name starts at <see cref="FileName"/>'s offset, which
+    /// is computed with <see cref="Marshal.OffsetOf{T}(string)"/> so x86 and x64 layouts agree.
+    /// </summary>
+    [StructLayout(LayoutKind.Sequential)]
+    private struct FileRenameInformation
+    {
+        public uint ReplaceIfExists;
+        public IntPtr RootDirectory;
+        public uint FileNameLength;
+        public ushort FileName;
     }
 
     [StructLayout(LayoutKind.Sequential)]

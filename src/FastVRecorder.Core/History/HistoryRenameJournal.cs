@@ -17,7 +17,9 @@ public static class HistoryRenameJournal
 
     /// <summary>
     /// One rename transaction. <see cref="TransactionId"/> and the identity fields are absent on
-    /// intents written by older versions; those are handled by the legacy recovery rule below.
+    /// intents written by older versions; such a record is preserved with a diagnostic because its
+    /// destination cannot be proven, and needs <see cref="TryRecoverLegacyUnverified"/> or
+    /// <see cref="TryAbandon"/> as an explicit decision.
     /// </summary>
     public sealed record Intent(
         string OldPath,
@@ -75,18 +77,26 @@ public static class HistoryRenameJournal
     /// <summary>
     /// Content identity of the recording being renamed. Recorded before the intent is written and
     /// rechecked on the destination, so metadata is never attached to a same-name replacement.
+    /// <see cref="ObjectIdentity"/> is the live filesystem object behind the captured bytes; it is
+    /// used by the coordinator to move exactly that object, never a pathname successor.
     /// </summary>
-    internal readonly record struct FileIdentityEvidence(long Length, string Sha256, DateTime LastWriteUtc)
+    internal readonly record struct FileIdentityEvidence(
+        long Length,
+        string Sha256,
+        DateTime LastWriteUtc,
+        FileIdentity ObjectIdentity)
     {
         public static FileIdentityEvidence? TryCapture(string path)
         {
+            // The guarded open refuses a reparse point, a directory and a multiply-linked file, so
+            // the identity belongs to one plain object rather than to whatever a name resolves to.
+            using var file = GuardedFile.TryOpenExisting(path, GuardedAccess.Read, out _);
+            if (file is null) return null;
             try
             {
-                using var stream = new FileStream(
-                    path, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete, 1 << 16, FileOptions.SequentialScan);
-                var length = stream.Length;
-                var lastWrite = File.GetLastWriteTimeUtc(path);
-                return new FileIdentityEvidence(length, AudioIdentity.Sha256(stream), lastWrite);
+                var length = file.Stream.Length;
+                var sha = AudioIdentity.Sha256(file.Stream);
+                return new FileIdentityEvidence(length, sha, File.GetLastWriteTimeUtc(path), file.Identity);
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or NotSupportedException or ArgumentException)
             {
@@ -243,8 +253,9 @@ public static class HistoryRenameJournal
 
     /// <summary>
     /// Rolls a surviving intent forward. Identity is proven from the recorded content hash before
-    /// the index is touched. Legacy intents without one are accepted only when the destination
-    /// predates the request, which a moved file does and a later replacement does not.
+    /// the index is touched. A legacy intent without one is kept untouched: timestamps do not
+    /// prove that a destination is the original recording, so the caller must choose between
+    /// <see cref="TryRecoverLegacyUnverified"/> and <see cref="TryAbandon"/>.
     /// Returns a human-readable note when something was repaired or needs attention.
     /// </summary>
     public static string? Recover(string journalPath, HistoryStore history)
@@ -277,8 +288,11 @@ public static class HistoryRenameJournal
         {
             if (!DestinationIsProvablyTheOriginal(intent, out var proofError))
             {
+                var explicitRoute = string.IsNullOrWhiteSpace(intent.SourceSha256)
+                    ? " An operator can explicitly accept the legacy destination or abandon the record."
+                    : string.Empty;
                 return "A recording was renamed on disk but its destination does not prove it is the original; " +
-                       "the History entry was left unchanged and the record kept. " + proofError;
+                       "the History entry was left unchanged and the record kept. " + proofError + explicitRoute;
             }
 
             if (!history.TryRename(intent.OldPath, intent.NewPath))
@@ -311,6 +325,85 @@ public static class HistoryRenameJournal
     }
 
     /// <summary>
+    /// Explicit operator decision for a legacy intent that carries no content identity: the
+    /// destination is accepted as the moved recording even though only the record ties them
+    /// together. Nothing is written unless the source is gone, the destination exists and the
+    /// index accepts the rename; the audio itself is never touched.
+    /// </summary>
+    public static bool TryRecoverLegacyUnverified(string journalPath, HistoryStore history, out string? note)
+    {
+        note = null;
+        if (!TryRead(journalPath, out var intent, out var readError))
+        {
+            note = readError ?? "The pending History rename record could not be read; it was kept.";
+            return false;
+        }
+
+        if (intent is null)
+        {
+            note = "No pending History rename record exists.";
+            return false;
+        }
+
+        if (!string.IsNullOrWhiteSpace(intent.SourceSha256))
+        {
+            note = "The pending rename record carries content identity; use the verified recovery path instead.";
+            return false;
+        }
+
+        var oldState = Stat(intent.OldPath);
+        var newState = Stat(intent.NewPath);
+        if (oldState != PathState.Missing || newState != PathState.Exists)
+        {
+            note = "The explicit legacy recovery needs a missing source and an existing destination; " +
+                   "the record was kept: " + intent.OldPath + " -> " + intent.NewPath;
+            return false;
+        }
+
+        if (!history.TryRename(intent.OldPath, intent.NewPath))
+        {
+            note = "The History index could not be updated; the record was kept for the next start.";
+            return false;
+        }
+
+        Retire(journalPath, intent);
+        note = "Attached the pending rename to its destination without content proof (explicit legacy decision): " +
+               intent.NewPath;
+        return true;
+    }
+
+    /// <summary>
+    /// Explicit operator decision to drop a pending intent without touching any recording and
+    /// without rewriting the History index. The entry keeps every field and still names its own
+    /// path, so the metadata is preserved; only the blocked rename record is retired.
+    /// </summary>
+    public static bool TryAbandon(string journalPath, out string? note)
+    {
+        note = null;
+        if (!TryRead(journalPath, out var intent, out var readError))
+        {
+            note = readError ?? "The pending History rename record could not be read; it was kept.";
+            return false;
+        }
+
+        if (intent is null)
+        {
+            note = "No pending History rename record exists.";
+            return false;
+        }
+
+        if (!TryDelete(journalPath, intent, out var deleteError))
+        {
+            note = deleteError ?? "The pending History rename record could not be removed; it was kept.";
+            return false;
+        }
+
+        note = "Dropped the pending rename record without moving or deleting audio; the History entry was left unchanged: " +
+               intent.OldPath + " -> " + intent.NewPath;
+        return true;
+    }
+
+    /// <summary>
     /// A record is the one this call created when its transaction id matches, or - for legacy
     /// intents written without one - when every identifying field still matches exactly.
     /// </summary>
@@ -335,7 +428,8 @@ public static class HistoryRenameJournal
             var evidence = new FileIdentityEvidence(
                 intent.SourceLength ?? -1,
                 intent.SourceSha256,
-                intent.SourceLastWriteUtc ?? DateTime.MinValue);
+                intent.SourceLastWriteUtc ?? DateTime.MinValue,
+                default);
             if (!evidence.MatchesAt(intent.NewPath))
             {
                 error = "The destination bytes differ from the recording that was being renamed.";
@@ -345,26 +439,12 @@ public static class HistoryRenameJournal
             return true;
         }
 
-        // Legacy intent written before identity evidence existed. A moved file keeps its creation
-        // and write times, so its timestamps predate the request; a replacement created later does
-        // not. This is the narrowest safe inference available without content evidence.
-        DateTime created;
-        try
-        {
-            created = File.GetCreationTimeUtc(intent.NewPath);
-        }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException)
-        {
-            error = "The destination timestamps could not be read: " + ex.Message;
-            return false;
-        }
-
-        if (created == DateTime.MinValue || created > intent.RequestedAtUtc.AddSeconds(1))
-        {
-            error = "The destination was created after the rename request, so it is not provably the original.";
-            return false;
-        }
-
-        return true;
+        // Legacy intent written before content identity existed. Creation and write times are not
+        // identity: an unrelated file can predate the request and a copy can inherit those times.
+        // Conservative legacy compatibility is therefore "keep the record and change nothing";
+        // an operator can choose the explicit unverified route or abandon the record instead.
+        error = "The pending rename record was written by an older version and carries no content identity, " +
+                "so the destination cannot be proven to be the original recording.";
+        return false;
     }
 }

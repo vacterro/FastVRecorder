@@ -1,3 +1,4 @@
+using System.Runtime.InteropServices;
 using System.Text.Json;
 using FastVRecorder.Core.History;
 using FastVRecorder.Core.Recovery;
@@ -554,24 +555,179 @@ public sealed class HistoryRenameTransactionTests : TempDirectoryTest
     }
 
     [Fact]
-    public void Recover_LegacyIntentAcceptsAMovedFile()
+    public void Recover_LegacyIntentWithAnUnrelatedOlderDestination_KeepsTheIntent()
     {
-        var oldPath = Path.Combine(Root, "legacy-old.wav");
-        var newPath = Path.Combine(Root, "legacy-new.wav");
+        var oldPath = Path.Combine(Root, "legacy-unrelated-old.wav");
+        var newPath = Path.Combine(Root, "legacy-unrelated-new.wav");
         var store = LoadedStore();
         Assert.True(store.TryAdd(Entry(oldPath)));
 
+        // An unrelated recording already sits at the destination and predates the request. Its
+        // creation time proves nothing about which file was being renamed.
         WriteBytes(newPath, 26);
-        // The moved file keeps its pre-request creation time. The intent has no identity evidence
-        // (legacy shape), so this timestamp is the only safe inference.
-        File.SetCreationTimeUtc(newPath, DateTime.UtcNow.AddHours(-1));
+        File.SetCreationTimeUtc(newPath, DateTime.UtcNow.AddHours(-2));
+        Assert.True(HistoryRenameJournal.TryCreate(RenamePath,
+            new HistoryRenameJournal.Intent(oldPath, newPath, DateTime.UtcNow), out var error), error);
+        var recordBytes = File.ReadAllBytes(RenamePath);
+
+        var note = HistoryRenameJournal.Recover(RenamePath, store);
+
+        Assert.False(string.IsNullOrWhiteSpace(note));
+        Assert.Contains("no content identity", note);
+        Assert.Equal(recordBytes, File.ReadAllBytes(RenamePath));
+        Assert.Equal(oldPath, Assert.Single(store.Snapshot()).Path);
+        Assert.Equal("keep this note", Assert.Single(store.Snapshot()).Note);
+        Assert.Equal(new byte[] { 26 }, File.ReadAllBytes(newPath));
+    }
+
+    [Fact]
+    public void Recover_LegacyIntentWithCopiedCreationTimestamps_KeepsTheIntent()
+    {
+        var oldPath = Path.Combine(Root, "legacy-copied-old.wav");
+        var newPath = Path.Combine(Root, "legacy-copied-new.wav");
+        var store = LoadedStore();
+        Assert.True(store.TryAdd(Entry(oldPath)));
+
+        // A copy inherits the source timestamps exactly. Creation time is not identity, so a
+        // legacy intent must not adopt this unrelated copy.
+        var giveaway = Path.Combine(Root, "outside-source.wav");
+        WriteBytes(giveaway, 41, 42, 43);
+        File.SetCreationTimeUtc(giveaway, DateTime.UtcNow.AddDays(-3));
+        File.SetLastWriteTimeUtc(giveaway, DateTime.UtcNow.AddDays(-3));
+        File.Copy(giveaway, newPath);
+        File.SetCreationTimeUtc(newPath, File.GetCreationTimeUtc(giveaway));
+        File.SetLastWriteTimeUtc(newPath, File.GetLastWriteTimeUtc(giveaway));
+
         Assert.True(HistoryRenameJournal.TryCreate(RenamePath,
             new HistoryRenameJournal.Intent(oldPath, newPath, DateTime.UtcNow), out var error), error);
 
         var note = HistoryRenameJournal.Recover(RenamePath, store);
-        Assert.NotNull(note);
+
+        Assert.False(string.IsNullOrWhiteSpace(note));
+        Assert.True(File.Exists(RenamePath));
+        Assert.Equal(oldPath, Assert.Single(store.Snapshot()).Path);
+        Assert.Equal(new byte[] { 41, 42, 43 }, File.ReadAllBytes(newPath));
+    }
+
+    [Fact]
+    public void Recover_LegacyIntentWhenBothPathsExist_KeepsTheIntent()
+    {
+        var oldPath = Path.Combine(Root, "legacy-both-old.wav");
+        var newPath = Path.Combine(Root, "legacy-both-new.wav");
+        var store = LoadedStore();
+        Assert.True(store.TryAdd(Entry(oldPath)));
+        WriteBytes(oldPath, 51);
+        WriteBytes(newPath, 52);
+
+        Assert.True(HistoryRenameJournal.TryCreate(RenamePath,
+            new HistoryRenameJournal.Intent(oldPath, newPath, DateTime.UtcNow), out var error), error);
+
+        var note = HistoryRenameJournal.Recover(RenamePath, store);
+
+        Assert.False(string.IsNullOrWhiteSpace(note));
+        Assert.True(File.Exists(RenamePath));
+        Assert.Equal(oldPath, Assert.Single(store.Snapshot()).Path);
+        Assert.Equal(new byte[] { 51 }, File.ReadAllBytes(oldPath));
+        Assert.Equal(new byte[] { 52 }, File.ReadAllBytes(newPath));
+    }
+
+    [Fact]
+    public void Recover_LegacyIntentWhenNeitherPathIsAccessible_KeepsTheIntent()
+    {
+        var oldPath = Path.Combine(Root, "legacy-locked-old.wav");
+        var newPath = Path.Combine(Root, "legacy-locked-new.wav");
+        var store = LoadedStore();
+        Assert.True(store.TryAdd(Entry(oldPath)));
+        WriteBytes(oldPath, 61);
+        WriteBytes(newPath, 62);
+        Assert.True(HistoryRenameJournal.TryCreate(RenamePath,
+            new HistoryRenameJournal.Intent(oldPath, newPath, DateTime.UtcNow), out var error), error);
+
+        string? note;
+        using (new FileStream(oldPath, FileMode.Open, FileAccess.Read, FileShare.None))
+        using (new FileStream(newPath, FileMode.Open, FileAccess.Read, FileShare.None))
+        {
+            note = HistoryRenameJournal.Recover(RenamePath, store);
+        }
+
+        Assert.False(string.IsNullOrWhiteSpace(note));
+        Assert.Contains("inaccessible", note);
+        Assert.True(File.Exists(RenamePath));
+        Assert.Equal(oldPath, Assert.Single(store.Snapshot()).Path);
+    }
+
+    [Fact]
+    public void Recover_RepeatedlyPreservesAnAmbiguousLegacyRecordAndTheAudio()
+    {
+        var oldPath = Path.Combine(Root, "legacy-repeat-old.wav");
+        var newPath = Path.Combine(Root, "legacy-repeat-new.wav");
+        var store = LoadedStore();
+        Assert.True(store.TryAdd(Entry(oldPath)));
+        WriteBytes(newPath, 71, 72);
+        Assert.True(HistoryRenameJournal.TryCreate(RenamePath,
+            new HistoryRenameJournal.Intent(oldPath, newPath, DateTime.UtcNow), out var error), error);
+        var recordBytes = File.ReadAllBytes(RenamePath);
+        var audioBytes = File.ReadAllBytes(newPath);
+
+        Assert.NotNull(HistoryRenameJournal.Recover(RenamePath, store));
+        Assert.NotNull(HistoryRenameJournal.Recover(RenamePath, store));
+
+        Assert.Equal(recordBytes, File.ReadAllBytes(RenamePath));
+        Assert.Equal(audioBytes, File.ReadAllBytes(newPath));
+        var entry = Assert.Single(store.Snapshot());
+        Assert.Equal(oldPath, entry.Path);
+        Assert.Equal("keep this note", entry.Note);
+        Assert.True(entry.Pinned);
+    }
+
+    [Fact]
+    public void TryRecoverLegacyUnverified_AttachesOnlyOnExplicitDecision()
+    {
+        var oldPath = Path.Combine(Root, "legacy-explicit-old.wav");
+        var newPath = Path.Combine(Root, "legacy-explicit-new.wav");
+        var store = LoadedStore();
+        Assert.True(store.TryAdd(Entry(oldPath)));
+        WriteBytes(newPath, 81, 82);
+        Assert.True(HistoryRenameJournal.TryCreate(RenamePath,
+            new HistoryRenameJournal.Intent(oldPath, newPath, DateTime.UtcNow), out var error), error);
+
+        // The routine path refuses first.
+        Assert.NotNull(HistoryRenameJournal.Recover(RenamePath, store));
+        Assert.Equal(oldPath, Assert.Single(store.Snapshot()).Path);
+
+        Assert.True(HistoryRenameJournal.TryRecoverLegacyUnverified(RenamePath, store, out var note), note);
+        Assert.Contains("without content proof", note);
         Assert.False(File.Exists(RenamePath));
-        Assert.Equal(newPath, Assert.Single(store.Snapshot()).Path);
+        Assert.Equal(new byte[] { 81, 82 }, File.ReadAllBytes(newPath));
+
+        var repaired = Assert.Single(store.Snapshot());
+        Assert.Equal(newPath, repaired.Path);
+        Assert.Equal("keep this note", repaired.Note);
+        Assert.True(repaired.Pinned);
+        Assert.Equal(newPath, Assert.Single(LoadedStore().Snapshot()).Path);
+    }
+
+    [Fact]
+    public void TryAbandon_DropsTheRecordAndKeepsTheAudioAndIndex()
+    {
+        var oldPath = Path.Combine(Root, "legacy-abandon-old.wav");
+        var newPath = Path.Combine(Root, "legacy-abandon-new.wav");
+        var store = LoadedStore();
+        Assert.True(store.TryAdd(Entry(oldPath)));
+        WriteBytes(newPath, 91);
+        Assert.True(HistoryRenameJournal.TryCreate(RenamePath,
+            new HistoryRenameJournal.Intent(oldPath, newPath, DateTime.UtcNow), out var error), error);
+        var audioBytes = File.ReadAllBytes(newPath);
+
+        Assert.True(HistoryRenameJournal.TryAbandon(RenamePath, out var note), note);
+        Assert.Contains("left unchanged", note);
+        Assert.False(File.Exists(RenamePath));
+        Assert.Equal(audioBytes, File.ReadAllBytes(newPath));
+
+        var entry = Assert.Single(LoadedStore().Snapshot());
+        Assert.Equal(oldPath, entry.Path);
+        Assert.Equal("keep this note", entry.Note);
+        Assert.True(entry.Pinned);
     }
 
     [Fact]
@@ -593,6 +749,158 @@ public sealed class HistoryRenameTransactionTests : TempDirectoryTest
         Assert.True(File.Exists(RenamePath));
         Assert.Equal(oldPath, Assert.Single(store.Snapshot()).Path);
     }
+
+    [Fact]
+    public void Commit_SourceReplacedAfterTheIntent_IsNotMoved()
+    {
+        var oldPath = Path.Combine(Root, "swap-source-old.wav");
+        var newPath = Path.Combine(Root, "swap-source-new.wav");
+        var store = LoadedStore();
+        Assert.True(store.TryAdd(Entry(oldPath)));
+        WriteBytes(oldPath, 31, 32);
+
+        HistoryRenameCoordinator.BeforeMoveHook = (source, _) =>
+        {
+            File.Delete(source);
+            File.WriteAllBytes(source, new byte[] { 77, 78 });
+        };
+
+        try
+        {
+            var outcome = HistoryRenameCoordinator.Commit(store, RenamePath, oldPath, newPath);
+
+            Assert.Equal(HistoryRenameStatus.RefusedSourceIdentity, outcome.Status);
+            Assert.False(string.IsNullOrWhiteSpace(outcome.Message));
+        }
+        finally
+        {
+            HistoryRenameCoordinator.BeforeMoveHook = null;
+        }
+
+        // The replacement stays where it was written and nothing was moved under its name.
+        Assert.Equal(new byte[] { 77, 78 }, File.ReadAllBytes(oldPath));
+        Assert.False(File.Exists(newPath));
+        Assert.False(File.Exists(RenamePath));
+        var entry = Assert.Single(store.Snapshot());
+        Assert.Equal(oldPath, entry.Path);
+        Assert.Equal("keep this note", entry.Note);
+        Assert.True(entry.Pinned);
+    }
+
+    [Fact]
+    public void Commit_SourceReplacedWithIdenticalBytes_IsStillNotMoved()
+    {
+        var oldPath = Path.Combine(Root, "swap-same-old.wav");
+        var newPath = Path.Combine(Root, "swap-same-new.wav");
+        var store = LoadedStore();
+        Assert.True(store.TryAdd(Entry(oldPath)));
+        var bytes = new byte[] { 33, 44, 55 };
+        WriteBytes(oldPath, bytes);
+
+        // Same length and same bytes: a content check alone would accept this object, so the
+        // object identity captured before the intent is what keeps the replacement in place.
+        HistoryRenameCoordinator.BeforeMoveHook = (source, _) =>
+        {
+            File.Delete(source);
+            File.WriteAllBytes(source, bytes);
+        };
+
+        try
+        {
+            var outcome = HistoryRenameCoordinator.Commit(store, RenamePath, oldPath, newPath);
+
+            Assert.Equal(HistoryRenameStatus.RefusedSourceIdentity, outcome.Status);
+        }
+        finally
+        {
+            HistoryRenameCoordinator.BeforeMoveHook = null;
+        }
+
+        Assert.Equal(bytes, File.ReadAllBytes(oldPath));
+        Assert.False(File.Exists(newPath));
+        Assert.Equal(oldPath, Assert.Single(store.Snapshot()).Path);
+    }
+
+    [Fact]
+    public void Commit_SourceIsAReparsePoint_RefusesWithoutFollowingIt()
+    {
+        var oldPath = Path.Combine(Root, "link-source-old.wav");
+        var newPath = Path.Combine(Root, "link-source-new.wav");
+        var target = Path.Combine(Root, "link-target.wav");
+        var store = LoadedStore();
+        Assert.True(store.TryAdd(Entry(oldPath)));
+        WriteBytes(target, 88, 89);
+        File.CreateSymbolicLink(oldPath, target);
+
+        var outcome = HistoryRenameCoordinator.Commit(store, RenamePath, oldPath, newPath);
+
+        Assert.Equal(HistoryRenameStatus.RefusedIdentityUnavailable, outcome.Status);
+        Assert.True(File.Exists(oldPath));
+        Assert.False(File.Exists(newPath));
+        Assert.Equal(new byte[] { 88, 89 }, File.ReadAllBytes(target));
+        Assert.False(File.Exists(RenamePath));
+    }
+
+    [Fact]
+    public void Commit_SourceWithAHardLink_RefusesAnAmbiguousIdentity()
+    {
+        var oldPath = Path.Combine(Root, "linked-source-old.wav");
+        var newPath = Path.Combine(Root, "linked-source-new.wav");
+        var alias = Path.Combine(Root, "linked-source-alias.wav");
+        var store = LoadedStore();
+        Assert.True(store.TryAdd(Entry(oldPath)));
+        WriteBytes(oldPath, 66);
+        Assert.True(CreateHardLink(alias, oldPath, IntPtr.Zero));
+
+        var outcome = HistoryRenameCoordinator.Commit(store, RenamePath, oldPath, newPath);
+
+        Assert.Equal(HistoryRenameStatus.RefusedIdentityUnavailable, outcome.Status);
+        Assert.Equal(new byte[] { 66 }, File.ReadAllBytes(oldPath));
+        Assert.Equal(new byte[] { 66 }, File.ReadAllBytes(alias));
+        Assert.False(File.Exists(newPath));
+        Assert.False(File.Exists(RenamePath));
+    }
+
+    [Fact]
+    public void Commit_DestinationCopyAfterTheMove_IsNotAdopted()
+    {
+        var oldPath = Path.Combine(Root, "copy-swap-old.wav");
+        var newPath = Path.Combine(Root, "copy-swap-new.wav");
+        var store = LoadedStore();
+        Assert.True(store.TryAdd(Entry(oldPath)));
+        var bytes = new byte[] { 41, 42, 43 };
+        WriteBytes(oldPath, bytes);
+
+        // After the move, the moved object is deleted and a same-byte copy takes its name. The
+        // content check alone would accept this object; the pathname identity check does not.
+        HistoryRenameCoordinator.AfterMoveHook = (_, destination) =>
+        {
+            File.Delete(destination);
+            File.WriteAllBytes(destination, bytes);
+        };
+
+        try
+        {
+            var outcome = HistoryRenameCoordinator.Commit(store, RenamePath, oldPath, newPath);
+
+            Assert.Equal(HistoryRenameStatus.RefusedDestinationIdentity, outcome.Status);
+            Assert.False(string.IsNullOrWhiteSpace(outcome.Message));
+        }
+        finally
+        {
+            HistoryRenameCoordinator.AfterMoveHook = null;
+        }
+
+        Assert.False(File.Exists(oldPath));
+        Assert.Equal(bytes, File.ReadAllBytes(newPath));
+        Assert.Equal(oldPath, Assert.Single(store.Snapshot()).Path);
+        Assert.Equal("keep this note", Assert.Single(store.Snapshot()).Note);
+        Assert.False(File.Exists(RenamePath));
+        Assert.Equal(oldPath, Assert.Single(LoadedStore().Snapshot()).Path);
+    }
+
+    [DllImport("kernel32.dll", EntryPoint = "CreateHardLinkW", CharSet = CharSet.Unicode, SetLastError = true)]
+    private static extern bool CreateHardLink(string linkPath, string sourcePath, IntPtr securityAttributes);
 
     [Fact]
     public void Commit_RemovesAStaleDestinationEntry()

@@ -444,6 +444,94 @@ public sealed class ReceiptOwnershipTests : TempDirectoryTest
     }
 
     [Fact]
+    public void BackupAdvancedInsideTheMutationWindow_IsNotDowngraded()
+    {
+        var path = SidecarPath();
+        var backup = path + ".bak";
+        var metadata = Owned(PartPath());
+        WriteOwnedPrimary(path, metadata); // primary revision 2
+        metadata.Revision = 3;
+        WriteOwnedPrimary(path, metadata); // backup now holds revision 2
+
+        // A same-transaction writer advances the backup inside the window after the initial
+        // probe classified it as older than the primary that is about to be replaced.
+        var newer = Owned(PartPath());
+        newer.Revision = 9;
+        newer.State = JournalStates.Published;
+        var newerBytes = Encoding.UTF8.GetBytes(Json(newer));
+        RecoverySidecar.BeforeMutationHook = mutated =>
+        {
+            if (!string.Equals(mutated, backup, StringComparison.OrdinalIgnoreCase)) return;
+            File.WriteAllBytes(backup, newerBytes);
+        };
+
+        try
+        {
+            metadata.Revision = 4;
+            Assert.True(RecoverySidecar.TryWrite(path, metadata, out var error, out var warning), error);
+            Assert.False(string.IsNullOrWhiteSpace(warning));
+            Assert.Contains("newer", warning);
+        }
+        finally
+        {
+            RecoverySidecar.BeforeMutationHook = null;
+        }
+
+        // The newer durable generation keeps every byte; the primary still advances.
+        Assert.Equal(newerBytes, File.ReadAllBytes(backup));
+        Assert.Equal(9, RecoverySidecar.TryRead(backup, out _)!.Revision);
+        Assert.Equal(4, RecoverySidecar.TryRead(path, out _)!.Revision);
+    }
+
+    [Fact]
+    public void DivergentBackupAtTheSameRevision_IsPreserved()
+    {
+        var path = SidecarPath();
+        var backup = path + ".bak";
+        var metadata = Owned(PartPath());
+        WriteOwnedPrimary(path, metadata);
+        metadata.Revision = 3;
+        WriteOwnedPrimary(path, metadata);
+
+        // The backup already holds the same revision with different bytes: neither generation can
+        // be ordered, so the ambiguous bytes are kept and the primary still advances.
+        var divergent = Owned(PartPath());
+        divergent.Revision = 3;
+        divergent.State = JournalStates.Published;
+        var divergentBytes = Encoding.UTF8.GetBytes(Json(divergent));
+        File.WriteAllBytes(backup, divergentBytes);
+
+        metadata.Revision = 4;
+        Assert.True(RecoverySidecar.TryWrite(path, metadata, out var error, out var warning), error);
+
+        Assert.False(string.IsNullOrWhiteSpace(warning));
+        Assert.Contains("same revision", warning);
+        Assert.Equal(divergentBytes, File.ReadAllBytes(backup));
+        Assert.Equal(4, RecoverySidecar.TryRead(path, out _)!.Revision);
+    }
+
+    [Fact]
+    public void StalePrimaryRevision_IsRefusedAndTheNewerGenerationIsPreserved()
+    {
+        var path = SidecarPath();
+        var metadata = Owned(PartPath());
+        WriteOwnedPrimary(path, metadata); // revision 2
+        metadata.Revision = 5;
+        metadata.State = JournalStates.Published;
+        WriteOwnedPrimary(path, metadata); // revision 5 is durable
+
+        // A caller that read the receipt before the newer write submits its stale object.
+        var stale = Owned(PartPath());
+        stale.State = JournalStates.Published;
+        Assert.False(RecoverySidecar.TryWrite(path, stale, out var error));
+        Assert.Contains("newer generation", error);
+
+        var kept = RecoverySidecar.TryRead(path, out _)!;
+        Assert.Equal(5, kept.Revision);
+        Assert.Equal(JournalStates.Published, kept.State);
+    }
+
+    [Fact]
     public void ForeignBackup_IsNotRetiredDuringCleanup()
     {
         var path = SidecarPath();

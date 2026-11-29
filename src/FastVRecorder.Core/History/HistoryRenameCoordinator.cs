@@ -1,3 +1,5 @@
+using FastVRecorder.Core.Files;
+
 namespace FastVRecorder.Core.History;
 
 public enum HistoryRenameStatus
@@ -23,6 +25,9 @@ public enum HistoryRenameStatus
     /// <summary>The recording identity could not be established before moving.</summary>
     RefusedIdentityUnavailable,
 
+    /// <summary>The object at the source name is no longer the recording whose identity was captured.</summary>
+    RefusedSourceIdentity,
+
     /// <summary>The durable intent could not be created exclusively.</summary>
     RefusedIntentNotDurable,
 
@@ -45,10 +50,12 @@ public sealed record HistoryRenameOutcome(HistoryRenameStatus Status, string? Me
 /// The application's rename transaction, kept narrow and testable:
 ///
 /// 1. A pending intent is reconciled first; a new operation never replaces an unresolved one.
-/// 2. The recording's content identity is captured before the intent is created.
+/// 2. The recording's content and object identity are captured before the intent is created.
 /// 3. The intent is created exclusively and flushed to disk. When that fails the file is never
 ///    moved: there would be no durable record to repair the index after a crash.
-/// 4. The destination must still hold the recorded bytes before the History index is rewritten.
+/// 4. The move is issued on a handle whose object identity matches the capture, so a substituted
+///    pathname is never moved. The destination must still hold the recorded bytes and resolve to
+///    that same object before the History index is rewritten.
 /// 5. The intent is retired only through its own handle and only after the index reached disk.
 ///
 /// A failure before the move leaves either nothing or a retired intent; the recording and every
@@ -56,9 +63,13 @@ public sealed record HistoryRenameOutcome(HistoryRenameStatus Status, string? Me
 /// </summary>
 public static class HistoryRenameCoordinator
 {
-    /// <summary>Test seam invoked after the durable intent exists and before File.Move.</summary>
+    /// <summary>Test seam invoked after the durable intent exists and before the handle-bound rename.</summary>
     [ThreadStatic]
     internal static Action<string, string>? BeforeMoveHook;
+
+    /// <summary>Test seam invoked after the move and before the destination identity is rechecked.</summary>
+    [ThreadStatic]
+    internal static Action<string, string>? AfterMoveHook;
 
     /// <summary>Test seam invoked after the index write and before the intent is retired.</summary>
     [ThreadStatic]
@@ -160,17 +171,32 @@ public static class HistoryRenameCoordinator
 
         BeforeMoveHook?.Invoke(oldPath, newPath);
 
-        try
+        // The move is issued on a handle opened after the hook and compared with the object whose
+        // bytes were hashed, so a replacement that took the source name in between is never moved
+        // and the original object is never silently swapped for it.
+        using var sourceFile = GuardedFile.TryOpenExisting(oldPath, GuardedAccess.ReadDelete, out var openError);
+        if (sourceFile is null)
         {
-            File.Move(oldPath, newPath, overwrite: false);
-        }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
-        {
-            // The move never happened. Retire exactly this transaction's intent; the recording
-            // and the History entry are unchanged.
             HistoryRenameJournal.TryDelete(journalPath, intent, out _);
             return new HistoryRenameOutcome(HistoryRenameStatus.FailedMove,
-                "The recording could not be renamed: " + ex.Message);
+                "The recording could not be reopened for renaming: " + openError);
+        }
+
+        if (!sourceFile.Identity.IsSameObject(identity.Value.ObjectIdentity))
+        {
+            HistoryRenameJournal.TryDelete(journalPath, intent, out _);
+            return new HistoryRenameOutcome(HistoryRenameStatus.RefusedSourceIdentity,
+                "The recording was replaced after its identity was captured; the replacement was not moved " +
+                "and the History entry is unchanged.");
+        }
+
+        if (!sourceFile.TryRenameTo(newPath, out var moveError))
+        {
+            // The move never happened on this handle. Retire exactly this transaction's intent; the
+            // recording and the History entry are unchanged.
+            HistoryRenameJournal.TryDelete(journalPath, intent, out _);
+            return new HistoryRenameOutcome(HistoryRenameStatus.FailedMove,
+                "The recording could not be renamed: " + moveError);
         }
 
         // The destination must still carry the bytes this transaction moved; otherwise the index
@@ -179,6 +205,24 @@ public static class HistoryRenameCoordinator
         {
             return new HistoryRenameOutcome(HistoryRenameStatus.RefusedDestinationIdentity,
                 "The renamed file no longer matches the recording that was moved; the History entry was left unchanged.");
+        }
+
+        AfterMoveHook?.Invoke(oldPath, newPath);
+
+        // Bytes alone cannot tell the moved object from a same-length copy, so the pathname must
+        // also resolve to the exact object this handle owns right before the index is rewritten.
+        using (var destinationFile = GuardedFile.TryOpenExisting(newPath, GuardedAccess.Read, out var destinationError))
+        {
+            if (destinationFile is null || !destinationFile.Identity.IsSameObject(sourceFile.Identity))
+            {
+                // The destination no longer resolves to the moved object. Keeping the intent would
+                // let a later recovery adopt bytes that belong to a different object, so it is
+                // retired while the index keeps its original fields.
+                HistoryRenameJournal.TryDelete(journalPath, intent, out _);
+                return new HistoryRenameOutcome(HistoryRenameStatus.RefusedDestinationIdentity,
+                    "The destination no longer resolves to the recording that was moved " +
+                    "(" + (destinationError ?? "the object identity differs") + "); the History entry was left unchanged.");
+            }
         }
 
         if (!history.TryRename(oldPath, newPath))
