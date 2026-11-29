@@ -4,6 +4,30 @@ All notable changes to FastVRecorder are recorded here.
 
 ## 0.0.6 — transaction identity and receipt convergence (T-21)
 
+### Final bounded correctness closure (SAIHANDOFF-10)
+- **Legacy rename intents are no longer judged by timestamps.** A legacy intent without content
+  identity is kept with a diagnostic, and automatic recovery never attaches History metadata to a
+  destination that merely predates the request. The operator can explicitly accept the legacy
+  destination or abandon the record (`--resolve-rename=accept|abandon`); neither route moves or
+  deletes audio, and a failed record retirement is reported instead of claiming success.
+- **A rename moves the captured object only.** The move is issued through a handle whose
+  file-object identity matches the identity captured before the intent; a replacement that takes
+  the source name in between is refused, and reparse points and multiply-linked sources are refused
+  as ambiguous. The destination must still hold the recorded bytes and resolve to that same object
+  before the index is rewritten; a destination that cannot be reopened is an unproven outcome, so
+  the intent is kept for the next start.
+- **Receipt backups cannot be downgraded in the mutation window.** The backup revision is
+  revalidated on the bytes behind the acquired handle: a newer generation, or same-revision
+  divergent bytes, is preserved and reported. A stale primary submission is refused instead of
+  rolling back a newer durable generation.
+- **Counter persistence requires the lease.** Without the lease a value is allocated in memory
+  only, the lease diagnostic is retained, and the pending increment is merged by the next leased
+  operation. Loading and peeking never create corruption witnesses; the damaged generation is
+  copied aside by the first leased persist.
+- Verification: 382 xUnit tests (208 Core + 174 Integration), 0 failed, 0 skipped with
+  `FVR_REQUIRE_MP3=1`; publish safety 161 passed / 0 failed / 0 skipped on Windows PowerShell 5.1
+  and PowerShell 7.
+
 ### Final correctness closure (SAIHANDOFF-9)
 - **A backup receipt is another transaction's evidence.** The previous receipt generation is now
   written only into a `.bak` that is classified with the same `RecordingId` + `PartPath`, re-read
@@ -20,9 +44,10 @@ All notable changes to FastVRecorder are recorded here.
   through the same handle used for deletion and refuses a replacement.
 - **Recovery proves object identity.** The intent records the recording's size and SHA-256 before
   the move; recovery updates the index only when the destination still carries those bytes.
-  Legacy intents without identity evidence are accepted only when the destination predates the
-  request. Ambiguous or inaccessible states keep the intent and never rename, delete or index
-  unrelated audio.
+  Legacy intents without identity evidence were accepted only when the destination predated the
+  request; SAIHANDOFF-10 replaced that inference with a kept record and explicit operator routes.
+  Ambiguous or inaccessible states keep the intent and never rename, delete or index unrelated
+  audio.
 - **Scratch files are deleted by identity only.** The recovery temporary WAV, encoder temporaries
   and the writability probe capture their file-object identity when created; a replacement at the
   old name survives, and cleanup with no captured identity leaves an identifiable residue instead
