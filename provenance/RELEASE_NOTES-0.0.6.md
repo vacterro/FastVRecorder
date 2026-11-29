@@ -69,8 +69,9 @@ portable, self-contained win-x64 build; no installer and no external .NET runtim
 ## Verification
 
 - 382/382 xUnit tests (208 Core + 174 Integration), 0 failed, 0 skipped with `FVR_REQUIRE_MP3=1`;
-  core 9 s, integration 21 s, command wall 26.0 s including build (SAIPEN suite record
-  `.saipen/evidence/suite/fa879f7fd75255c4-20261129T163430656581Z.json`, PASS, exit 0).
+  core 8 s, integration 24 s, command wall 72.2 s on the final recorded run (identical runs this
+  cycle measured 17.9-26.0 s, recorded as host-load variance, not a test regression). SAIPEN suite
+  record `.saipen/evidence/suite/fa879f7fd75255c4-20261129T165833757374Z.json`, PASS, exit 0.
 - Focused RED/GREEN pair for the SAIHANDOFF-10 findings: `Saihandoff10RedWitnessTests` fails 5/5
   on the pre-fix tree `f802792` and passes 5/5 in the final suite, using only APIs that already
   existed before the fix.
@@ -88,7 +89,7 @@ portable, self-contained win-x64 build; no installer and no external .NET runtim
   of speech intelligibility.
 - The packaged app was extracted to an empty directory (346 files) and started twice from it: it
   created `config/`, `docs/`, `languages/`, `media/` and `themes/`, stayed alive, and the second
-  extraction reported product version `0.0.6+5aa89e7` from the packaged executable. It was
+  extraction reported product version `0.0.6+401c76b` from the packaged executable. It was
   stopped by its own process id.
 - Every archive entry was re-hashed against `publish-manifest.json`: 345/345 match, 0 missing, 0
   unexpected, and no runtime data (`config/`, `Recordings/`, logs, journals, partial or recovered
@@ -97,14 +98,15 @@ portable, self-contained win-x64 build; no installer and no external .NET runtim
 ## Artifact
 
 - File: `release/FastVRecorder-0.0.6-win-x64.zip`
-- Bytes: 68,981,817
-- SHA-256: `5B67A6CD29030F3A48CE91A48396F6EC0B8E64789BE71DDF06EF3A1AB4D1CF8B`
+- Bytes: 68,982,025
+- SHA-256: `7D4F0C01359B6ED2FE323EE091A49A718F6FAF00204A359854B4BF6564EC0967`
 - Extracted `FastVRecorder.exe`: SHA-256
-  `C56239755D72ADB047BBB3113826FF8E3C87AB7567C27271520D8FCDB1F0EC11`, product version
-  `0.0.6+5aa89e72dd447cf47b63ccf8075c8cec6a524e8b`, file version `0.0.6.0`, self-contained
+  `D3BCEF717D6615E8D21B0497EBA77F910C7A67E8F7299F515FCD716BE0B8D266`, product version
+  `0.0.6+401c76b1b4417f7a50a889b6bd83515b0eb59dd8`, file version `0.0.6.0`, self-contained
   (included frameworks `Microsoft.NETCore.App 10.0.15`, `Microsoft.WindowsDesktop.App 10.0.15`).
-- Built from product commit `5aa89e7` (annotated tag `v0.0.6`, object `5b5ab742`, names that
-  commit); the archive was produced through `scripts/Publish.ps1` and
+- Built from product commit `401c76b` (annotated tag `v0.0.6`, object `3312f1a2`, names that
+  commit; product code unchanged since `5aa89e7`, the changelog shipped inside the archive is the
+  `401c76b` revision); the archive was produced through `scripts/Publish.ps1` and
   `scripts/Package.ps1 -RebuildCandidate`, which re-opened the archive and verified every entry
   against `publish-manifest.json`. An independent Python re-hash of the archive matched all 345
   manifest entries, with no unexpected package files.

@@ -2,8 +2,8 @@
   "schema": 1,
   "kind": "fastvrecorder-project-test-result",
   "note": "Project-local machine-verifiable result for the run the installed SAIPEN parser could not total (totals: null). The raw stdout is retained in the SAIPEN record named below; the summary lines are copied verbatim so the counts can be re-derived without the SAIPEN engine.",
-  "captured_at_utc": "2026-11-29T16:34:30Z",
-  "product_source_commit": "5aa89e72dd447cf47b63ccf8075c8cec6a524e8b",
+  "captured_at_utc": "2026-11-29T16:58:33Z",
+  "product_source_commit": "401c76b1b4417f7a50a889b6bd83515b0eb59dd8",
   "command": [
     "C:/Users/vacster/dotnet-sdk/dotnet.exe",
     "test",
@@ -16,12 +16,12 @@
     "FVR_REQUIRE_MP3": "1"
   },
   "saipen_record": {
-    "path": ".saipen/evidence/suite/fa879f7fd75255c4-20261129T163430656581Z.json",
-    "sha256": "6bf67de80b929cafdc274e10c95a96baebce730f3e932f4c8b3196332a868e16",
+    "path": ".saipen/evidence/suite/fa879f7fd75255c4-20261129T165833757374Z.json",
+    "sha256": "36b3d149df931ae3cc5a81812532f9257bd770d38c55583574f85c7d84fe2242",
     "status": "PASS",
     "exit_code": 0,
     "totals": null,
-    "duration_s": 26.0,
+    "duration_s": 72.2,
     "tree_changed_during_run": false
   },
   "counts": {
@@ -39,16 +39,17 @@
     "total": 382
   },
   "durations_seconds": {
-    "core": 9,
-    "integration": 21,
-    "command_wall": 26.0
+    "core": 8,
+    "integration": 24,
+    "command_wall": 72.2,
+    "run_variance": "Identical 382-test runs this cycle measured 17.9 s, 23.2 s, 25.3 s and 26.0 s command wall; this recorded run took 72.2 s while the individual test durations stayed comparable (8 s core, 24 s integration). Recorded as host/volume load variance, not a test regression."
   },
   "raw_summary_lines": [
-    "Passed!  - Failed:     0, Passed:   208, Skipped:     0, Total:   208, Duration: 9 s - FastVRecorder.Core.Tests.dll (net10.0)",
-    "Passed!  - Failed:     0, Passed:   174, Skipped:     0, Total:   174, Duration: 21 s - FastVRecorder.Integration.Tests.dll (net10.0)"
+    "Passed!  - Failed:     0, Passed:   208, Skipped:     0, Total:   208, Duration: 8 s - FastVRecorder.Core.Tests.dll (net10.0)",
+    "Passed!  - Failed:     0, Passed:   174, Skipped:     0, Total:   174, Duration: 24 s - FastVRecorder.Integration.Tests.dll (net10.0)"
   ],
-  "artifact_sha256": "5B67A6CD29030F3A48CE91A48396F6EC0B8E64789BE71DDF06EF3A1AB4D1CF8B",
-  "executable_sha256": "C56239755D72ADB047BBB3113826FF8E3C87AB7567C27271520D8FCDB1F0EC11",
+  "artifact_sha256": "7D4F0C01359B6ED2FE323EE091A49A718F6FAF00204A359854B4BF6564EC0967",
+  "executable_sha256": "D3BCEF717D6615E8D21B0497EBA77F910C7A67E8F7299F515FCD716BE0B8D266",
   "verification_note": "A verifier can recompute each count by adding the Passed values in raw_summary_lines, and can confirm the SAIPEN record hash in saipen_record.sha256. The SAIPEN engine was not modified; totals:null is the engine's documented inability to parse xUnit summary lines.",
   "previous_result": {
     "product_source_commit": "06777fbc549814809450bb52b359c6cface340ab",
