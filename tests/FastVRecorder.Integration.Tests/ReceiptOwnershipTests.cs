@@ -532,6 +532,20 @@ public sealed class ReceiptOwnershipTests : TempDirectoryTest
     }
 
     [Fact]
+    public void FullySafeBackupUpdate_ReportsNoWarning()
+    {
+        var path = SidecarPath();
+        var metadata = Owned(PartPath());
+        WriteOwnedPrimary(path, metadata);
+
+        metadata.Revision = 3;
+        Assert.True(RecoverySidecar.TryWrite(path, metadata, out var error, out var warning), error);
+
+        Assert.Null(warning);
+        Assert.Equal(2, RecoverySidecar.TryRead(path + ".bak", out _)!.Revision);
+    }
+
+    [Fact]
     public void ForeignBackup_IsNotRetiredDuringCleanup()
     {
         var path = SidecarPath();

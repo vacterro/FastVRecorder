@@ -366,7 +366,15 @@ public static class HistoryRenameJournal
             return false;
         }
 
-        Retire(journalPath, intent);
+        if (!TryDelete(journalPath, intent, out var deleteError))
+        {
+            // The index moved but the record survived: without the record the move is complete, and
+            // with it every later rename stays blocked. Report the partial outcome honestly.
+            note = "The History entry was updated to the destination, but the pending record could not be " +
+                   "removed (" + (deleteError ?? "unknown reason") + "); later renames stay blocked until it is retired.";
+            return false;
+        }
+
         note = "Attached the pending rename to its destination without content proof (explicit legacy decision): " +
                intent.NewPath;
         return true;

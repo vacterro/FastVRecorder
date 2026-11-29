@@ -213,15 +213,25 @@ public static class HistoryRenameCoordinator
         // also resolve to the exact object this handle owns right before the index is rewritten.
         using (var destinationFile = GuardedFile.TryOpenExisting(newPath, GuardedAccess.Read, out var destinationError))
         {
-            if (destinationFile is null || !destinationFile.Identity.IsSameObject(sourceFile.Identity))
+            if (destinationFile is null)
             {
-                // The destination no longer resolves to the moved object. Keeping the intent would
-                // let a later recovery adopt bytes that belong to a different object, so it is
-                // retired while the index keeps its original fields.
+                // The destination could not be inspected. The outcome is unproven, not disproven:
+                // keep the intent so the next start can verify the bytes and repair the index.
+                return new HistoryRenameOutcome(HistoryRenameStatus.RefusedDestinationIdentity,
+                    "The recording was moved, but the destination could not be reopened to verify its " +
+                    "identity (" + (destinationError ?? "unknown reason") + "); the History entry was left " +
+                    "unchanged and the record kept for the next start.");
+            }
+
+            if (!destinationFile.Identity.IsSameObject(sourceFile.Identity))
+            {
+                // The destination provably holds a different object. Keeping the intent would let a
+                // later recovery adopt bytes that belong to a different object, so it is retired
+                // while the index keeps its original fields.
                 HistoryRenameJournal.TryDelete(journalPath, intent, out _);
                 return new HistoryRenameOutcome(HistoryRenameStatus.RefusedDestinationIdentity,
-                    "The destination no longer resolves to the recording that was moved " +
-                    "(" + (destinationError ?? "the object identity differs") + "); the History entry was left unchanged.");
+                    "The destination no longer resolves to the recording that was moved; " +
+                    "the History entry was left unchanged.");
             }
         }
 

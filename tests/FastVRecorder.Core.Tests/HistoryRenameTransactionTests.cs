@@ -899,6 +899,122 @@ public sealed class HistoryRenameTransactionTests : TempDirectoryTest
         Assert.Equal(oldPath, Assert.Single(LoadedStore().Snapshot()).Path);
     }
 
+    [Fact]
+    public void TryAbandon_RefusesAMalformedRecord()
+    {
+        var store = LoadedStore();
+        Assert.True(store.TryAdd(Entry(Path.Combine(Root, "abandon-malformed-old.wav"))));
+
+        var journalPath = RenamePath;
+        Directory.CreateDirectory(Path.GetDirectoryName(journalPath)!);
+        File.WriteAllText(journalPath, "not a rename record");
+
+        Assert.False(HistoryRenameJournal.TryAbandon(journalPath, out var note));
+        Assert.False(string.IsNullOrWhiteSpace(note));
+        Assert.Equal("not a rename record", File.ReadAllText(journalPath));
+    }
+
+    [Fact]
+    public void TryRecoverLegacyUnverified_RefusesAnIdentityBearingIntent()
+    {
+        var oldPath = Path.Combine(Root, "identity-route-old.wav");
+        var newPath = Path.Combine(Root, "identity-route-new.wav");
+        var store = LoadedStore();
+        Assert.True(store.TryAdd(Entry(oldPath)));
+        WriteBytes(newPath, 4, 5);
+        Directory.CreateDirectory(Path.GetDirectoryName(RenamePath)!);
+        var intent = new HistoryRenameJournal.Intent(oldPath, newPath, DateTime.UtcNow, "tx-route",
+            AudioIdentity.TryFileSha256(newPath), new FileInfo(newPath).Length, File.GetLastWriteTimeUtc(newPath));
+        Assert.True(HistoryRenameJournal.TryCreate(RenamePath, intent, out var error), error);
+
+        Assert.False(HistoryRenameJournal.TryRecoverLegacyUnverified(RenamePath, store, out var note));
+        Assert.Contains("content identity", note);
+        Assert.True(File.Exists(RenamePath));
+        Assert.Equal(oldPath, Assert.Single(store.Snapshot()).Path);
+    }
+
+    [Fact]
+    public void TryRecoverLegacyUnverified_ReportsAFailedRetirement()
+    {
+        var oldPath = Path.Combine(Root, "retire-blocked-old.wav");
+        var newPath = Path.Combine(Root, "retire-blocked-new.wav");
+        var store = LoadedStore();
+        Assert.True(store.TryAdd(Entry(oldPath)));
+        WriteBytes(newPath, 6, 7);
+        Assert.True(HistoryRenameJournal.TryCreate(RenamePath,
+            new HistoryRenameJournal.Intent(oldPath, newPath, DateTime.UtcNow), out var error), error);
+
+        // A read-only record cannot be retired by its own handle: the index moves, the record
+        // survives, and the call must report the incomplete outcome instead of claiming success.
+        File.SetAttributes(RenamePath, FileAttributes.ReadOnly);
+        bool resolved;
+        string? note;
+        try
+        {
+            resolved = HistoryRenameJournal.TryRecoverLegacyUnverified(RenamePath, store, out note);
+        }
+        finally
+        {
+            File.SetAttributes(RenamePath, FileAttributes.Normal);
+        }
+
+        Assert.False(resolved);
+        Assert.False(string.IsNullOrWhiteSpace(note));
+        Assert.Contains("could not be removed", note);
+        Assert.True(File.Exists(RenamePath));
+        Assert.Equal(newPath, Assert.Single(store.Snapshot()).Path);
+
+        // The leftover record does not block the operator: abandonment retires it and keeps both
+        // the index and the audio.
+        Assert.True(HistoryRenameJournal.TryAbandon(RenamePath, out var abandonNote), abandonNote);
+        Assert.False(File.Exists(RenamePath));
+        Assert.Equal(newPath, Assert.Single(LoadedStore().Snapshot()).Path);
+        Assert.Equal(new byte[] { 6, 7 }, File.ReadAllBytes(newPath));
+    }
+
+    [Fact]
+    public void Commit_DestinationUnverifiableAfterTheMove_KeepsTheIntentForTheNextStart()
+    {
+        var oldPath = Path.Combine(Root, "unverifiable-old.wav");
+        var newPath = Path.Combine(Root, "unverifiable-new.wav");
+        var store = LoadedStore();
+        Assert.True(store.TryAdd(Entry(oldPath)));
+        var bytes = new byte[] { 17, 18 };
+        WriteBytes(oldPath, bytes);
+
+        HistoryRenameCoordinator.AfterMoveHook = (_, destination) =>
+        {
+            File.Delete(destination);
+            Directory.CreateDirectory(destination);
+        };
+
+        try
+        {
+            var outcome = HistoryRenameCoordinator.Commit(store, RenamePath, oldPath, newPath);
+
+            Assert.Equal(HistoryRenameStatus.RefusedDestinationIdentity, outcome.Status);
+            Assert.Contains("could not be reopened", outcome.Message);
+        }
+        finally
+        {
+            HistoryRenameCoordinator.AfterMoveHook = null;
+        }
+
+        // The outcome is unproven, not disproven: the record survives for the next start.
+        Assert.True(File.Exists(RenamePath));
+        Assert.Equal(oldPath, Assert.Single(store.Snapshot()).Path);
+
+        // Once the destination is readable again with the moved bytes, recovery repairs the index.
+        Directory.Delete(newPath);
+        WriteBytes(newPath, bytes);
+        var note = HistoryRenameJournal.Recover(RenamePath, store);
+        Assert.NotNull(note);
+        Assert.False(File.Exists(RenamePath));
+        Assert.Equal(newPath, Assert.Single(store.Snapshot()).Path);
+        Assert.Equal("keep this note", Assert.Single(store.Snapshot()).Note);
+        Assert.Equal(bytes, File.ReadAllBytes(newPath));
+    }
+
     [DllImport("kernel32.dll", EntryPoint = "CreateHardLinkW", CharSet = CharSet.Unicode, SetLastError = true)]
     private static extern bool CreateHardLink(string linkPath, string sourcePath, IntPtr securityAttributes);
 

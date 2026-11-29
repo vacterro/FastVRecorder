@@ -10,8 +10,9 @@ public interface ICounterStore
     /// <summary>
     /// Allocates the next number for <paramref name="key"/>. While the counter document is
     /// persistable a value is never handed out twice, across restarts either. When persistence is
-    /// unavailable the value is unique within this process only: naming still never overwrites an
-    /// existing recording, because the file itself is created with <c>CreateNew</c>.
+    /// unavailable the value is unique within this store instance only (the application runs one
+    /// store per process); naming still never overwrites an existing recording, because the file
+    /// itself is created with <c>CreateNew</c>.
     /// </summary>
     int Next(string key);
 

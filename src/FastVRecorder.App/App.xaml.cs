@@ -131,6 +131,50 @@ public partial class App : Application
             MessageBoxImage.Information);
     }
 
+    /// <summary>
+    /// Explicit one-shot operator routes for a pending History rename that cannot resolve itself:
+    /// a legacy record written without content identity is kept by the automatic pass because its
+    /// destination cannot be proven. <c>--resolve-rename=accept</c> attaches the entry to that
+    /// destination; <c>--resolve-rename=abandon</c> drops the record and leaves the index and all
+    /// audio untouched.
+    /// </summary>
+    private void ResolvePendingRename(string[] args)
+    {
+        var argument = args.FirstOrDefault(a => a.StartsWith("--resolve-rename=", StringComparison.OrdinalIgnoreCase));
+        if (argument is null) return;
+
+        var journalPath = _paths!.HistoryPath + ".rename.json";
+        var choice = argument["--resolve-rename=".Length..].Trim().ToLowerInvariant();
+        string? note;
+        var resolved = choice switch
+        {
+            "accept" => HistoryRenameJournal.TryRecoverLegacyUnverified(journalPath, _history!, out note),
+            "abandon" => HistoryRenameJournal.TryAbandon(journalPath, out note),
+            _ => RejectResolveChoice(out note),
+        };
+
+        _log!.Warn("Pending History rename resolution (" + choice + "): " + note);
+        var russian = CultureInfo.CurrentUICulture.TwoLetterISOLanguageName == "ru";
+        var text = russian
+            ? (resolved
+                ? "Запись о незавершённом переименовании обработана (" + choice + "). " + note
+                : "Запись о незавершённом переименовании не изменена. " + note)
+            : (resolved
+                ? "The pending History rename was resolved (" + choice + "). " + note
+                : "The pending History rename was not changed. " + note);
+        MessageBox.Show(
+            text,
+            "FastVRecorder",
+            MessageBoxButton.OK,
+            resolved ? MessageBoxImage.Information : MessageBoxImage.Warning);
+
+        static bool RejectResolveChoice(out string? detail)
+        {
+            detail = "Use --resolve-rename=accept or --resolve-rename=abandon.";
+            return false;
+        }
+    }
+
     private void Compose(string[] args, bool persistenceEnabled)
     {
         var startupWatch = System.Diagnostics.Stopwatch.StartNew();
@@ -168,6 +212,7 @@ public partial class App : Application
             {
                 var renameNote = HistoryRenameJournal.Recover(_paths.HistoryPath + ".rename.json", _history);
                 if (renameNote is not null) _log.Warn(renameNote);
+                ResolvePendingRename(args);
             }
             catch (Exception ex)
             {

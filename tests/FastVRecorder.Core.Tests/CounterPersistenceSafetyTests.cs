@@ -59,6 +59,61 @@ public sealed class CounterPersistenceSafetyTests : TempDirectoryTest
     }
 
     [Fact]
+    public async Task LeaseFailure_DefersTheCorruptionWitnessAndLeavesTheDamagedDocument()
+    {
+        var store = NewStore();
+        Assert.Equal(1, store.Next("global"));
+        Assert.Equal(2, store.Next("global")); // a valid backup generation exists
+        File.WriteAllText(CountersPath, "{ damaged");
+        var damaged = File.ReadAllBytes(CountersPath);
+
+        var holder = NewStore();
+        var blocked = NewStore();
+        using var allocated = new ManualResetEventSlim(false);
+        using var release = new ManualResetEventSlim(false);
+        var observed = 0;
+
+        JsonCounterStore.AllocationObservedHook.Value = () =>
+        {
+            if (Interlocked.Exchange(ref observed, 1) == 0)
+            {
+                allocated.Set();
+                Assert.True(release.Wait(TimeSpan.FromSeconds(10)), "The test never released the lease holder.");
+            }
+        };
+
+        try
+        {
+            var holderTask = Task.Run(() => holder.Next("global"));
+            Assert.True(allocated.Wait(TimeSpan.FromSeconds(10)), "The lease holder never reached the hook.");
+
+            var blockedValue = await Task.Run(() => blocked.Next("global")).WaitAsync(TimeSpan.FromSeconds(20));
+            Assert.Equal(2, blockedValue);
+            Assert.Equal(damaged, File.ReadAllBytes(CountersPath));
+            Assert.False(File.Exists(CountersPath + ".corrupt"));
+            Assert.Contains("lease", blocked.LastError!, StringComparison.OrdinalIgnoreCase);
+
+            release.Set();
+            Assert.Equal(2, await holderTask.WaitAsync(TimeSpan.FromSeconds(10)));
+
+            // The lease holder preserved the damaged bytes under its lease and advanced the document.
+            Assert.True(File.Exists(CountersPath + ".corrupt"));
+            Assert.Equal("{ damaged", File.ReadAllText(CountersPath + ".corrupt"));
+
+            // The blocked store's pending increment is merged and persisted by its next leased call.
+            Assert.Equal(3, blocked.Next("global"));
+            var merged = System.Text.Json.JsonSerializer.Deserialize<Dictionary<string, int>>(ReadDocument())!;
+            Assert.Equal(4, merged["global"]);
+            Assert.Null(blocked.LastError);
+        }
+        finally
+        {
+            JsonCounterStore.AllocationObservedHook.Value = null;
+            release.Set();
+        }
+    }
+
+    [Fact]
     public void CorruptPrimaryWithValidBackup_UsesTheBackupAndPreservesTheDamagedBytes()
     {
         var store = NewStore();
