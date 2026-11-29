@@ -35,6 +35,9 @@ All notable changes to FastVRecorder are recorded here.
   write after a successful file rename is reported as partial, not as success.
 - **Recycle-bin deletion reports index trouble.** A delete whose index write fails now says so
   instead of leaving a stale entry silently behind.
+- **The regression witnesses are reproducible.** Four witnesses use only APIs that already existed
+  before this pass; they fail on the previous tree and pass now, so the RED/GREEN pair is part of
+  the repository instead of a claim in a report.
 
 ### Audio identity
 - A completed segment's PCM payload is hashed before publication. The receipt carries the exact

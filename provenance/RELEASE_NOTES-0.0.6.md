@@ -31,8 +31,8 @@ portable, self-contained win-x64 build; no installer and no external .NET runtim
 
 ## Verification
 
-- 311/311 xUnit tests (163 Core + 148 Integration), 0 failed, 0 skipped with `FVR_REQUIRE_MP3=1`,
-  16.0 s command wall time (13 s integration).
+- 315/315 xUnit tests (163 Core + 152 Integration), 0 failed, 0 skipped with `FVR_REQUIRE_MP3=1`,
+  17-20 s command wall time (13 s integration), 20 consecutive green runs.
 - Publish-safety suite: 161 passed, 0 failed, 0 skipped on Windows PowerShell 5.1.19041.
 - Real hardware microphone acceptance: **MANUAL_NOT_VERIFIED in this cycle.** The build host
   exposed no capture endpoint (Core Audio `0x80070490`; its endpoint list holds output devices
