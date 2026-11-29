@@ -1,0 +1,85 @@
+{
+  "schema": 1,
+  "release_version": "0.0.6",
+  "generated_at_utc": "2026-11-29T07:15:00Z",
+  "product_source_commit": "df4099c73f1c3fd0cbd856bf48971cc7fa6f936a",
+  "product_source_trees": {
+    "src": "9bd6a9402b5a480335433f55f28103bdb4dbe4ab",
+    "tests": "d80a9a4b526c0e432ba0f8d798ed431135d330dc",
+    "scripts": "5ff5469d124363e2aa5fad4fb2311a0c67d6394b"
+  },
+  "tag": {
+    "name": "v0.0.6",
+    "object": "8804fea467e4e22e8dda4fc751af1dcc2f38deeb",
+    "peeled_commit": "df4099c73f1c3fd0cbd856bf48971cc7fa6f936a",
+    "published_to_remote": false
+  },
+  "artifact": {
+    "name": "FastVRecorder-0.0.6-win-x64.zip",
+    "bytes": 68970495,
+    "entries": 346,
+    "sha256": "4D78D189C8C3C20A9F12C8518E9E681FA6B1F84831C32FB0A41085C96E6ECB5B"
+  },
+  "executable": {
+    "name": "FastVRecorder.exe",
+    "sha256": "E8F29C27AC800C3C36FF39A1AED1F70344A0B4C1C9A23D3C753047485531F44E",
+    "product_version": "0.0.6+df4099c73f1c3fd0cbd856bf48971cc7fa6f936a",
+    "file_version": "0.0.6.0",
+    "self_contained": true,
+    "included_frameworks": [
+      "Microsoft.NETCore.App 10.0.15",
+      "Microsoft.WindowsDesktop.App 10.0.15"
+    ]
+  },
+  "manifest": {
+    "name": "publish-manifest.json",
+    "entries": 345,
+    "sha256": "EDA25D235D8B4C7FE603AFDBAC43B6B3A6069D03E09BE3A66E20EAB6874E19A1",
+    "verification": "every entry re-hashed from the extracted archive: 345/345 match, 0 missing, 0 extra"
+  },
+  "package_policy": {
+    "runtime_data_present": false,
+    "forbidden_content_checked": [
+      "config/",
+      "Recordings/",
+      "logs/",
+      "*.part",
+      "*.recovery.json",
+      "*.recovered",
+      "*.lock",
+      "*.tmp-*"
+    ],
+    "readme_mirrors_included": ["README.md", "README.ee.md", "README.ded.md", "README.ja.md"]
+  },
+  "verification": {
+    "xunit_tests": 311,
+    "xunit_core": 163,
+    "xunit_integration": 148,
+    "xunit_failed": 0,
+    "xunit_skipped": 0,
+    "xunit_conditional_early_returns": 0,
+    "xunit_wall_time_seconds": 16.0,
+    "xunit_integration_duration_seconds": 13,
+    "mp3_required_env": "FVR_REQUIRE_MP3=1",
+    "mp3_execution_status": "real Media Foundation path executed (probe available=True, encoder tests pass with the requirement enforced)",
+    "publish_safety_passed": 161,
+    "publish_safety_failed": 0,
+    "publish_safety_skipped": 0,
+    "clean_extraction_launch": {
+      "verified": true,
+      "detail": "portable folder extracted to an empty directory; FastVRecorder.exe started, created config/, registered Alt+0 and Ctrl+Alt+L, Media Foundation probe available=True, startup timing 1.5 s since process start"
+    }
+  },
+  "hardware_acceptance": {
+    "status": "MANUAL_NOT_VERIFIED",
+    "detail": "This host currently exposes no capture endpoint (Core Audio 0x80070490, endpoint list has output devices only), so the ATR2100x path could not be exercised in this cycle. Global hotkey registration is verified in the packaged app log; physical key presses, speech intelligibility and unplug/reconnect remain MANUAL.",
+    "historical_nonzero_signal": "peak -66.2 / -65.7 dBFS, RMS -78.5 dBFS on the T-21 candidate line (non-zero capture, not speech-intelligibility proof)"
+  },
+  "publication": {
+    "status": "PUBLICATION_PENDING_AUTH",
+    "local_status": "LOCAL_VERIFIED",
+    "remote_tag_present": false,
+    "detail": "git ls-remote --tags origin lists v0.0.1..v0.0.5 only; local main is ahead of origin/main. No push, upload or force-replace was attempted; repository credentials are unavailable on this host."
+  },
+  "provenance_note": "Metadata-only commits may follow this product build. Product source identity is the src/tests/scripts tree set above: any later commit that leaves those trees unchanged builds identical product code. The artifact was produced by scripts/Publish.ps1 (self-contained win-x64) and scripts/Package.ps1 -RebuildCandidate, which re-opens the archive and verifies every entry against publish-manifest.json."
+}

@@ -1,0 +1,116 @@
+# FastVRecorder 0.0.6 — release notes
+
+0.0.5's tag and archive predate the post-release reliability commits (T-15/T-16/T-17). 0.0.6 is
+built from the product commit named below and contains every fix up to this candidate. It is a
+portable, self-contained win-x64 build; no installer and no external .NET runtime are required.
+
+## Highlights
+
+- **History cannot be destroyed by a transient lock.** An unreadable `history.json` is preserved
+  (never treated as "no entries"); a damaged primary is kept as `history.json.corrupt` and never
+  rotated into a valid backup; a newer valid document from another process is merged path-by-path
+  so pins and notes survive; a newer malformed document refuses the stale write.
+- **Startup refuses rather than run two writers.** If a writable portable folder's exclusive lease
+  cannot be acquired, the app shows an explicit error and exits. A read-only portable folder runs
+  as a genuinely non-mutating limited mode (settings, History, counters and journal stay in
+  memory).
+- **Durable finalization receipts.** The journal records the reserved final path before the rename
+  and the published path after it; a receipt is retired only after the History write succeeded.
+  The next launch indexes a committed WAV/MP3 exactly once, without duplicating a recording.
+- **Recovery keeps the source identity.** A read guard denies writers/deleters for the whole
+  recovery, source length/last-write is rechecked before publication, redirected directory chains
+  are refused, and the scan is bounded.
+- **Packaging is one verified transaction.** One immutable manifest generation governs the
+  package; checksums come from the verified archive member; the ledger is replaced atomically; a
+  same-version archive with different bytes is never replaced; non-ASCII names are supported while
+  PowerShell 5.1/7 reproducibility is preserved.
+- **Release truth:** 0.0.5 (`3e00337`, archive `B66394AB…`) does not contain the reliability
+  commits; 0.0.6 is the first candidate that does. The T-14 release surface is complete: the
+  repository carries genuine Estonian, Russian ded-style and Japanese README mirrors, and the
+  SAIPEN release-parity gate returns `PARITY_OK` without an engine change.
+
+## Verification
+
+- 311/311 xUnit tests (163 Core + 148 Integration), 0 failed, 0 skipped with `FVR_REQUIRE_MP3=1`,
+  16.0 s command wall time (13 s integration).
+- Publish-safety suite: 161 passed, 0 failed, 0 skipped on Windows PowerShell 5.1.19041.
+- Real hardware microphone acceptance: **MANUAL_NOT_VERIFIED in this cycle.** The build host
+  exposed no capture endpoint (Core Audio `0x80070490`; its endpoint list holds output devices
+  only), so the ATR2100x path could not be exercised. Historical non-zero capture on the T-21
+  candidate line (peak −66.2 / −65.7 dBFS, RMS −78.5 dBFS) is evidence of live signal, not of
+  speech intelligibility. Global hotkey registration in the packaged app is verified from the
+  startup log; physical key presses, speech intelligibility and unplug/reconnect remain MANUAL.
+- The packaged app was extracted to an empty directory and restarted from it: it created `config/`,
+  registered `Alt+0` and `Ctrl+Alt+L`, probed Media Foundation (`available=True`) and reported no
+  recovery failures.
+- Every archive entry was re-hashed from the extracted package: 345/345 manifest entries match,
+  0 missing, 0 unexpected, and no runtime data (`config/`, `Recordings/`, logs, journals, partial
+  or recovered files) is present.
+
+## Artifact
+
+- File: `release/FastVRecorder-0.0.6-win-x64.zip`
+- Bytes: 68,970,495
+- SHA-256: `4D78D189C8C3C20A9F12C8518E9E681FA6B1F84831C32FB0A41085C96E6ECB5B`
+- Extracted `FastVRecorder.exe`: SHA-256
+  `E8F29C27AC800C3C36FF39A1AED1F70344A0B4C1C9A23D3C753047485531F44E`, product version
+  `0.0.6+df4099c`, file version `0.0.6.0`, self-contained (included frameworks
+  `Microsoft.NETCore.App 10.0.15`, `Microsoft.WindowsDesktop.App 10.0.15`).
+- Built from product commit `df4099c` (annotated tag `v0.0.6` names that commit); the archive was
+  produced by Windows PowerShell 5.1 through `scripts/Publish.ps1` and
+  `scripts/Package.ps1 -RebuildCandidate`, which re-opened the archive and verified every entry
+  against `publish-manifest.json`. Machine-verifiable provenance is tracked at
+  `provenance/RELEASE_EVIDENCE.json`, independent of this gitignored `release/` directory.
+- Size and SHA-256 are also recorded in `release/SHA256SUMS.txt` (generated from the verified
+  archive).
+- Contents: 346 entries (345 manifest-owned files plus `publish-manifest.json`), including all four
+  README files (`README.md`, `README.ee.md`, `README.ded.md`, `README.ja.md`); no `config/`,
+  `Recordings/`, logs, journals, partial/recovered files, staging metadata or publication locks.
+
+## Release surface (T-14 candidate)
+
+- The SAIPEN ship parity gate requires `VERSION`, `README.md`, `README.ee.md`, `README.ded.md`,
+  `README.ja.md`, `CHANGELOG.md` and `.saipen/IDENTITY.md`, with exactly one literal
+  `**v<version>**` marker in every README. The repository now carries a genuine localized release
+  surface: Estonian, Russian ded-style and Japanese mirrors of the same README, each with a
+  `**v0.0.6**` marker and a language switcher.
+- `Publish.ps1` packages all four README files so the switcher also resolves in the extracted
+  folder; the publish guard validates their relative links before the package is installed.
+- Direct `_check_parity(root, "0.0.6")` returns `PARITY_OK`; `saipen ship --dry-run` no longer
+  reports a parity failure or `TAG_CONFLICT`. Remote publication remains blocked by missing
+  GitHub credentials on this host (`gh` is unauthenticated), not by the release surface.
+
+## Final destructive boundaries (T-22 candidate)
+
+- Deleting the intermediate WAV and deleting an MP3 that failed decoder verification now use
+  delete-on-close on the verified file object instead of a pathname checked earlier. A replacement
+  that appears between verification and deletion keeps its bytes in both the normal finalization
+  path and the recovery retry.
+- `OwnedFile` refuses directories, reparse points and multiply-linked files and arms the delete
+  disposition only when deletion is requested, so an abandoned handle never removes anything.
+  `VerifiedAudioFile` proves the reopened pathname is the same volume/file identity as the handle
+  whose bytes were hashed.
+- An encoder hook that throws is treated as an encoder failure: its private output is removed only
+  while its bytes still match the recorded identity, and publication is refused when neither
+  receipt can record the encoded identity and destination.
+- Verification: 272 xUnit tests (143 Core + 129 Integration), 0 failed, 0 skipped with
+  `FVR_REQUIRE_MP3=1`; publish safety 161 passed / 0 failed / 0 skipped on Windows
+  PowerShell 5.1.
+
+## Transaction identity and receipt convergence (T-21 candidate)
+
+- Completed WAV segments carry their exact PCM SHA-256; an MP3 carries the SHA-256 of the
+  encoder-owned bytes, persisted in both receipts before the rename. The intermediate WAV is
+  deleted only after the final MP3 and the intermediate payload are both revalidated; a mismatch,
+  a failed deletion or a failed History retirement keeps both files and an actionable receipt.
+- Journal and sidecar receipts carry a stable transaction id and a monotonic revision. Recovery
+  reconciles them by revision, preserves equal-revision conflicts and unrelated transaction ids,
+  runs published-receipt reconciliation under the folder lease, and never adopts a competing final
+  file while the genuine source part still exists.
+- Cleanup outcomes are explicit and retried idempotently; composed WAV/MP3 collision names
+  (`stem_001_001.mp3`) are recovered without overwriting user files; the journal write path holds
+  an OS lease, preserves partially unreadable documents byte-for-byte and refuses to rotate an
+  unreadable backup away.
+- Verification: 258 xUnit tests (143 Core + 115 Integration), 0 failed, 0 skipped, Media
+  Foundation MP3 codec available; publish safety 158 passed / 0 failed / 2 skipped on Windows
+  PowerShell 5.1 and PowerShell 7.
