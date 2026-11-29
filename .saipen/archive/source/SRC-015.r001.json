@@ -1,0 +1,14 @@
+{
+  "clauses": {
+    "SRC-015:R001": {
+      "actionable": true,
+      "class": "requirement",
+      "text": "SAIHANDOFF-8 autonomous final safety and release convergence: sidecar ownership, destructive boundaries, writability probes, counter integrity, history rename transaction, release provenance"
+    }
+  },
+  "derived_at": "2026-11-29T05:51:13Z",
+  "derived_from": "SRC-015",
+  "interpretation_revision": 1,
+  "schema_version": 1,
+  "source_sha256": "b59bf1822b1e3d77e605f3f2dc6133bef0d2442588126151cd5f9a3469c108e6"
+}

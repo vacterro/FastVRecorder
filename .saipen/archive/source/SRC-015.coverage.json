@@ -1,0 +1,14 @@
+{
+  "requirements": {
+    "SRC-015:R001": {
+      "actionable": true,
+      "class": "requirement",
+      "disposition": "VERIFIED",
+      "evidence": "T-24 closed with verification evidence in LOG: verify -> PASS [target: T-24] conf: high -- dotnet test FastVRecorder.sln -c Release with FVR_REQUIRE_MP3=1 reported 311/311 passed (163 Core + 148 Integration), 0 failed, 0 skipped across 13 consecutive runs; scripts/Test-PublishSafety.ps1 reported 161 passed / 0 failed / 0 skipped on Windows PowerShell 5.1.26100 and pwsh 7.7.0; scripts/Publish.ps1 + scripts/Package.ps1 -RebuildCandidate produced",
+      "text": "SAIHANDOFF-8 autonomous final safety and release convergence: sidecar ownership, destructive boundaries, writability probes, counter integrity, history rename transaction, release provenance",
+      "verification": "the Work this request created reached its own verification gate; see the T-24 VERIFY cycle in .saipen/LOG.md",
+      "work": "T-24"
+    }
+  },
+  "schema_version": 1
+}

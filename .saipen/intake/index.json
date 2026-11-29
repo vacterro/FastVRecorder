@@ -1,6 +1,6 @@
 {
   "active": {},
-  "next_id": 15,
+  "next_id": 16,
   "schema_version": 1,
   "tombstones": {
     "SRC-001": {
@@ -224,6 +224,22 @@
       "requirements": 1,
       "schema_version": 1,
       "source_sha256": "3b4a2205d7bee07a9aed355c7e3c3911a0d6b984a4fbac3d691c12713441add3",
+      "status": "CLOSED",
+      "unresolved": 0
+    },
+    "SRC-015": {
+      "actionable": 1,
+      "archive_ref": ".saipen/archive/source/SRC-015.md",
+      "closed_at": "2026-11-29T06:14:12Z",
+      "closure_event": null,
+      "linked_work": "T-24",
+      "linked_works": [
+        "T-24"
+      ],
+      "receipt_id": "SRC-015",
+      "requirements": 1,
+      "schema_version": 1,
+      "source_sha256": "b59bf1822b1e3d77e605f3f2dc6133bef0d2442588126151cd5f9a3469c108e6",
       "status": "CLOSED",
       "unresolved": 0
     }

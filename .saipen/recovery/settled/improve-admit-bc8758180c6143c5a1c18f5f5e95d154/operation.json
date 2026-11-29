@@ -1,0 +1,35 @@
+{
+  "op_id": "improve-admit-bc8758180c6143c5a1c18f5f5e95d154",
+  "operation": "improve_admit",
+  "created_at": "2026-11-29T06:17:33Z",
+  "agent": "saipen-01",
+  "project_identity": "v:\\___vac\\__k\\__code\\_py\\_fastvrecorder",
+  "project_lineage": "lineage-259f15286ad243239aa52a2616060cea",
+  "semantic_payload_hash": "24df5c599b91d44e",
+  "preconditions": {
+    ".saipen/improve/imp-vacterro-fastvrecorder-20261129-1/MANIFEST.md": "",
+    ".saipen/improve/imp-vacterro-fastvrecorder-20261129-1/saipen-01/saipen_improve_SAIPEN.md": ""
+  },
+  "read_preconditions": {},
+  "verification_policy": "improve_atomic_file",
+  "status": "COMMITTED",
+  "progress_index": 2,
+  "targets": [
+    {
+      "path": ".saipen/improve/imp-vacterro-fastvrecorder-20261129-1/MANIFEST.md",
+      "role": "manifest",
+      "action": "write",
+      "before_hash": "",
+      "after_hash": "d212977b539bc1ce",
+      "applied": true
+    },
+    {
+      "path": ".saipen/improve/imp-vacterro-fastvrecorder-20261129-1/saipen-01/saipen_improve_SAIPEN.md",
+      "role": "report",
+      "action": "write",
+      "before_hash": "",
+      "after_hash": "9cca54f785a9a9ec",
+      "applied": true
+    }
+  ]
+}
