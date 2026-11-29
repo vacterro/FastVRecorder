@@ -1,0 +1,43 @@
+{
+  "blocking_findings": {
+    "problem_count": 1,
+    "problems": [
+      {
+        "category": null,
+        "credential": false,
+        "detail": ".saipen/kitchen/digest.md must be exactly three lines -- done:/remaining:/awaiting: in that order (phases/ship.md, RFC \u00a7 1.10); got 4 line(s)",
+        "detail_hash": "d4aac43b8859899f",
+        "finding_key": "76b48f23558dce11",
+        "rule_id": "unclassified",
+        "severity": "problem",
+        "subject_id": null,
+        "subject_kind": "global",
+        "subject_ref": null
+      }
+    ],
+    "ruleset_fingerprint": "d193e3bbf3d9069988ef06b263a3162b7394d87db0b1103dc05fb515961a8d69",
+    "ruleset_version": 2,
+    "status": "complete",
+    "warning_count": 2
+  },
+  "board_hash": "9e24c0bd4913a073",
+  "canonical_next_command": null,
+  "content_hash": "bb6e8789c876ee06",
+  "exit_code": 1,
+  "external_actions": [],
+  "gate": "core",
+  "install_fingerprint": "install-v1:be611024ae80190d55653d6e9335943d06c8e938e9098f7fc3de0c4cd3e715cc",
+  "install_home": "C:\\ProgramData\\SAI\\SAIPEN\\runtime\\e9adf97b0799616d",
+  "kind": "conformance_receipt",
+  "log_hash": "3fe79d968292ebe2",
+  "project_identity": "v:\\___vac\\__k\\__code\\_py\\_fastvrecorder",
+  "receipt_id": "receipt-aa4ebd63de5f",
+  "remediation_commands": [],
+  "schema_version": 2,
+  "source_head": "f8027923883cf8c8baa04a84d2464d1bb6e15827",
+  "source_tree_fingerprint": "git-delta-v1:2c48b10da29dca88d4fdce61cfd627c9580f9652f461fb65e8ea192366100daf",
+  "state_hash": "5d1a42052023661c",
+  "timestamp_utc": "2026-11-29T15:01:08.086267Z",
+  "validator_protocol_version": "1",
+  "verdict": "FAIL"
+}

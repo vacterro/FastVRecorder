@@ -1,0 +1,14 @@
+{
+  "requirements": {
+    "SRC-017:R001": {
+      "actionable": true,
+      "class": "requirement",
+      "disposition": "VERIFIED",
+      "evidence": "T-26 closed with verification evidence in LOG: verify -> PASS [target: T-26] conf: high -- FVR_REQUIRE_MP3=1 dotnet test FastVRecorder.sln -c Release --nologo on the finished tree: 208 Core + 174 Integration passed, 0 failed, 0 skipped (SAIPEN suite record fa879f7fd75255c4-20261129T164447396489Z sha256 95689b5cc2a130ffa438d9c6282a47af67892811b466dd19b7bd8863d58db191, PASS, exit 0, duration 23.2 s); publish safety 161/0/0 on Windows PowerShell ",
+      "text": "SAIHANDOFF-10 MODE 2 final bounded correctness closure: fix findings A-D (rename identity, receipt revision, counter lease, move identity), verify full suite, publish candidate",
+      "verification": "the Work this request created reached its own verification gate; see the T-26 VERIFY cycle in .saipen/LOG.md",
+      "work": "T-26"
+    }
+  },
+  "schema_version": 1
+}

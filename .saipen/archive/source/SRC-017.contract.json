@@ -1,0 +1,14 @@
+{
+  "clauses": {
+    "SRC-017:R001": {
+      "actionable": true,
+      "class": "requirement",
+      "text": "SAIHANDOFF-10 MODE 2 final bounded correctness closure: fix findings A-D (rename identity, receipt revision, counter lease, move identity), verify full suite, publish candidate"
+    }
+  },
+  "derived_at": "2026-11-29T17:08:19Z",
+  "derived_from": "SRC-017",
+  "interpretation_revision": 1,
+  "schema_version": 1,
+  "source_sha256": "ec4bf48b61050a85f449393dc45007569d044c57bcb1f6ee5ea4f9ac8659f3a3"
+}

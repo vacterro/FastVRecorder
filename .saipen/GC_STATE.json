@@ -40,28 +40,29 @@
   "T-14",
   "T-23",
   "T-24",
-  "T-25"
+  "T-25",
+  "T-26"
  ],
  "last_interval_consumed": 20,
  "last_run": {
-  "counted_at_run": 25,
-  "run_id": "20261129T133628-3b242f2b"
+  "counted_at_run": 26,
+  "run_id": "20261129T170824-1ff5166a"
  },
  "maintenance": {
   "blockers": [
    {
     "code": "EVIDENCE_KEPT",
-    "detail": "94118 bytes under .saipen/evidence are canonical proof; no compact replacement is verified by a consumer, so none is planned"
+    "detail": "109268 bytes under .saipen/evidence are canonical proof; no compact replacement is verified by a consumer, so none is planned"
    }
   ],
   "bytes_reclaimed": 0,
-  "fingerprint": "c389052a125aabf410276aafb5c8a07a9fd1b93d2eef69af87510d20fc0341f6",
-  "last_attempt_fingerprint": "c389052a125aabf410276aafb5c8a07a9fd1b93d2eef69af87510d20fc0341f6",
-  "protected_bytes": 94118,
+  "fingerprint": "3a71a6bc187430438ecf8a85b91ae6a766b64140892d2edd75cc259bbbc738dd",
+  "last_attempt_fingerprint": "3a71a6bc187430438ecf8a85b91ae6a766b64140892d2edd75cc259bbbc738dd",
+  "protected_bytes": 109268,
   "reason": "no reclaimable candidate exists; nothing is safe to delete",
-  "run_id": "20261129T133628-3b242f2b",
+  "run_id": "20261129T170824-1ff5166a",
   "state": "GC_BLOCKED_NO_SAFE_CANDIDATES",
-  "updated": "2026-11-29T13:36:30Z"
+  "updated": "2026-11-29T17:08:27Z"
  },
  "runs": [
   {
@@ -105,6 +106,13 @@
    "finished": "2026-11-29T13:36:29Z",
    "run_id": "20261129T133628-3b242f2b",
    "started": "2026-11-29T13:36:28Z"
+  },
+  {
+   "bytes": 0,
+   "counted_at_run": 26,
+   "finished": "2026-11-29T17:08:25Z",
+   "run_id": "20261129T170824-1ff5166a",
+   "started": "2026-11-29T17:08:24Z"
   }
  ],
  "schema": 1
