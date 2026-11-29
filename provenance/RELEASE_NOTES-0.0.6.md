@@ -8,17 +8,29 @@ portable, self-contained win-x64 build; no installer and no external .NET runtim
 
 - **Receipt generations have an owner.** The previous generation is written only into a `.bak`
   that is classified with the same `RecordingId` and `PartPath`, re-read through the acquired
-  write handle, and never replaced when it holds a newer revision. Foreign, malformed,
-  unreadable, linked and reparse-point backups keep every byte, and a backup that cannot be
-  written is reported as a durability warning instead of silently costing the last generation.
-- **A rename cannot outrun its own record.** A History rename creates an exclusive intent and
-  flushes it to disk before the file moves; if the intent cannot be created, the recording is not
-  moved and the refusal is shown. An unresolved, malformed or foreign intent is never replaced,
+  write handle, and never replaced when it holds a newer revision. The revision is revalidated on
+  the bytes behind that handle, so a backup advanced inside the classification-to-mutation window
+  is preserved instead of downgraded; same-revision divergent bytes are equally preserved. A
+  stale primary submission is refused rather than rolling a newer durable generation back.
+  Foreign, malformed, unreadable, linked and reparse-point backups keep every byte, and a backup
+  that cannot be written is reported as a durability warning instead of silently costing the last
+  generation.
+- **A rename cannot outrun its own record, or move the wrong object.** A History rename captures
+  the recording's content and file-object identity, creates an exclusive intent and flushes it to
+  disk before anything moves; if the intent cannot be created, the recording is not moved and the
+  refusal is shown. The move is issued on a handle whose object identity matches the capture, so a
+  replacement that takes the source name after the intent exists is never moved, and the
+  destination must resolve to that same object before the index is rewritten. Reparse points and
+  multiply-linked sources are refused as ambiguous, and a destination that cannot be reopened
+  after the move is treated as an unproven outcome: the record is kept so the next start verifies
+  the bytes and repairs the index. An unresolved, malformed or foreign intent is never replaced,
   and completion deletes only the transaction record it created.
 - **Recovery proves it is looking at the same recording.** The intent carries the recording's size
   and SHA-256 from before the move; the index is updated only when the destination still holds
-  those bytes. Legacy intents are accepted only when the destination predates the request, and an
-  ambiguous or inaccessible state keeps the intent instead of touching unrelated audio.
+  those bytes. A legacy intent written before content identity existed is never accepted from
+  timestamps alone: it is kept with a diagnostic; the operator can accept the legacy destination
+  or abandon the record with `--resolve-rename=accept|abandon`, and neither route moves or deletes
+  audio. A failed record retirement is reported as an incomplete resolution, never as success.
 - **Scratch files are deleted by identity.** Recovery temporaries, encoder temporaries, the
   writability probe and `AtomicFile` temporaries capture their file-object identity at creation;
   a replacement at the old name survives, and an identity that was never captured leaves an
@@ -43,9 +55,12 @@ portable, self-contained win-x64 build; no installer and no external .NET runtim
   same-version archive with different bytes is never replaced; non-ASCII names are supported while
   PowerShell 5.1/7 reproducibility is preserved.
 - **Counters are serialized, not merely merged.** `JsonCounterStore.Next` holds a bounded OS
-  lock-file lease across the read-allocate-persist section, so two store instances cannot hand
-  out the same number; the file itself is still created with `CreateNew`, so existing audio is
-  never overwritten even when persistence is unavailable.
+  lock-file lease across the read-allocate-persist section. Without the lease a value is allocated
+  in memory only: the shared document is not written, the lease failure is retained and the
+  pending increment is merged by the next leased operation. Loading and peeking never create
+  corruption witnesses, so inspecting a damaged counter document leaves the disk untouched. The
+  file itself is still created with `CreateNew`, so existing audio is never overwritten even when
+  persistence is unavailable.
 - **Release truth:** 0.0.5 (`3e00337`, archive `B66394AB…`) does not contain the reliability
   commits; 0.0.6 is the first candidate that does. The T-14 release surface is complete: the
   repository carries genuine Estonian, Russian ded-style and Japanese README mirrors, and the
@@ -53,44 +68,50 @@ portable, self-contained win-x64 build; no installer and no external .NET runtim
 
 ## Verification
 
-- 354/354 xUnit tests (184 Core + 170 Integration), 0 failed, 0 skipped with `FVR_REQUIRE_MP3=1`;
-  integration duration 12-14 s, command wall time 21 s including build.
+- 382/382 xUnit tests (208 Core + 174 Integration), 0 failed, 0 skipped with `FVR_REQUIRE_MP3=1`;
+  core 9 s, integration 21 s, command wall 26.0 s including build (SAIPEN suite record
+  `.saipen/evidence/suite/fa879f7fd75255c4-20261129T163430656581Z.json`, PASS, exit 0).
+- Focused RED/GREEN pair for the SAIHANDOFF-10 findings: `Saihandoff10RedWitnessTests` fails 5/5
+  on the pre-fix tree `f802792` and passes 5/5 in the final suite, using only APIs that already
+  existed before the fix.
+- One focused independent review of the repaired paths found two material issues (an unproven
+  destination retired the durable intent; a failed legacy retirement reported success), both
+  fixed in the final product commit with dedicated witnesses.
 - Publish-safety suite: 161 passed, 0 failed, 0 skipped on Windows PowerShell 5.1 and on
   PowerShell 7.
-- Real hardware microphone acceptance: **MANUAL_NOT_VERIFIED in this cycle.** The build host
-  exposed no capture endpoint (Core Audio `0x80070490`; its endpoint list holds output devices
-  only), so the ATR2100x path could not be exercised. Historical non-zero capture on the T-21
-  candidate line (peak −66.2 / −65.7 dBFS, RMS −78.5 dBFS) is evidence of live signal, not of
-  speech intelligibility. Global hotkey registration in the packaged app is verified from the
-  startup log; physical key presses, speech intelligibility and unplug/reconnect remain MANUAL.
-- The packaged app was extracted to an empty directory and restarted from it: it created `config/`,
-  registered `Alt+0` and `Ctrl+Alt+L`, probed Media Foundation (`available=True`) and reported no
-  recovery failures.
-- Every archive entry was re-hashed from the extracted package: 345/345 manifest entries match,
-  0 missing, 0 unexpected, and no runtime data (`config/`, `Recordings/`, logs, journals, partial
-  or recovered files) is present.
+- Real hardware microphone acceptance: **MANUAL_NOT_VERIFIED in this cycle.** PnP enumeration
+  lists a `Microphone (ATR2100x-USB Microphone)` endpoint with status `Unknown`, and the last
+  dynamic Core Audio probe still returned `0x80070490`. No authorized operator was available to
+  speak, press `Alt+0`, pause/resume or replug the device, and unattended ambient recording is
+  prohibited, so no physical acceptance check was performed. Historical non-zero capture on the
+  T-21 candidate line (peak −66.2 / −65.7 dBFS, RMS −78.5 dBFS) is evidence of live signal, not
+  of speech intelligibility.
+- The packaged app was extracted to an empty directory (346 files) and started twice from it: it
+  created `config/`, `docs/`, `languages/`, `media/` and `themes/`, stayed alive, and the second
+  extraction reported product version `0.0.6+5aa89e7` from the packaged executable. It was
+  stopped by its own process id.
+- Every archive entry was re-hashed against `publish-manifest.json`: 345/345 match, 0 missing, 0
+  unexpected, and no runtime data (`config/`, `Recordings/`, logs, journals, partial or recovered
+  files) is present in the archive.
 
 ## Artifact
 
 - File: `release/FastVRecorder-0.0.6-win-x64.zip`
-- Bytes: 68,979,502
-- SHA-256: `F8440322062DCE01F5747A49CC8CB7A14EAF59AAA03544247BF54C76A8D970AC`
+- Bytes: 68,981,817
+- SHA-256: `5B67A6CD29030F3A48CE91A48396F6EC0B8E64789BE71DDF06EF3A1AB4D1CF8B`
 - Extracted `FastVRecorder.exe`: SHA-256
-  `CFB81DF791EAD040F298320EBADD5505E0D0882AEE10050E10C9761BECC30100`, product version
-  `0.0.6+06777fb`, file version `0.0.6.0`, self-contained (included frameworks
-  `Microsoft.NETCore.App 10.0.15`, `Microsoft.WindowsDesktop.App 10.0.15`).
-- Built from product commit `06777fb` (annotated tag `v0.0.6` names that commit); the archive was
-  produced through `scripts/Publish.ps1` and `scripts/Package.ps1 -RebuildCandidate`, which
-  re-opened the archive and verified every entry against `publish-manifest.json`. An independent
-  PowerShell re-hash of the extracted tree matched all 345 manifest entries, with no unexpected
-  package files.
-- The first install-copy attempt stopped with a transient `Insufficient quota to complete the
-  requested service.` error and rolled back automatically (the V: volume then reported about
-  163 GB free); a clean retry to the same empty target succeeded. The failure is recorded as an
-  unexplained transient, not classified as environmental.
+  `C56239755D72ADB047BBB3113826FF8E3C87AB7567C27271520D8FCDB1F0EC11`, product version
+  `0.0.6+5aa89e72dd447cf47b63ccf8075c8cec6a524e8b`, file version `0.0.6.0`, self-contained
+  (included frameworks `Microsoft.NETCore.App 10.0.15`, `Microsoft.WindowsDesktop.App 10.0.15`).
+- Built from product commit `5aa89e7` (annotated tag `v0.0.6`, object `5b5ab742`, names that
+  commit); the archive was produced through `scripts/Publish.ps1` and
+  `scripts/Package.ps1 -RebuildCandidate`, which re-opened the archive and verified every entry
+  against `publish-manifest.json`. An independent Python re-hash of the archive matched all 345
+  manifest entries, with no unexpected package files.
 - Machine-verifiable provenance is tracked at `provenance/RELEASE_EVIDENCE.json`, independent of
-  this gitignored `release/` directory. It also lists the superseded 272- and 315-test candidates
-  with their own hashes so historical evidence is not confused with the current artifact.
+  this gitignored `release/` directory. It preserves the superseded 272-, 315- and 354-test
+  candidates with their own hashes so historical evidence is not confused with the current
+  artifact, and it records the historical T-24/T-25 RED witness pairs next to the T-26 pair.
 - Size and SHA-256 are also recorded in `release/SHA256SUMS.txt` (generated from the verified
   archive).
 - Contents: 346 entries (345 manifest-owned files plus `publish-manifest.json`), including all four
@@ -99,6 +120,9 @@ portable, self-contained win-x64 build; no installer and no external .NET runtim
 - Packaging is byte-reproducible from the recorded staged tree; byte-reproducible compilation is
   not claimed, because build inputs also include project properties, the SDK version, media,
   themes, languages and other packaged resources.
+- Publication status: **PUBLICATION_PENDING_AUTH.** `git ls-remote --tags origin` lists
+  `v0.0.1`–`v0.0.5` only; the local `v0.0.6` tag was never published, and GitHub credentials on
+  this host are invalid (`gh api user` returns HTTP 401), so no push or upload was attempted.
 
 ## Release surface (T-14 candidate)
 

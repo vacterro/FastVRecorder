@@ -1,32 +1,33 @@
 {
   "schema": 1,
   "release_version": "0.0.6",
-  "generated_at_utc": "2026-11-29T15:00:00Z",
-  "product_source_commit": "06777fbc549814809450bb52b359c6cface340ab",
-  "product_source_subject": "fix(correctness): close SAIHANDOFF-9 receipt, rename and scratch boundaries",
+  "generated_at_utc": "2026-11-29T16:45:00Z",
+  "product_source_commit": "5aa89e72dd447cf47b63ccf8075c8cec6a524e8b",
+  "product_source_subject": "fix(correctness): keep unproven rename outcomes and report legacy retirement failures",
   "product_source_trees": {
-    "src": "a0e56344e12390121af6d11fcd0c3a6c67109cb3",
-    "tests": "9a879de6b0ed0704a4289de7d031575b1ce25994",
+    "src": "c0b31389d63cfc711d78670b4f4e6e844ee60188",
+    "tests": "012b911f3b573d791bc39d8437f19415342d2295",
     "scripts": "5ff5469d124363e2aa5fad4fb2311a0c67d6394b"
   },
   "tag": {
     "name": "v0.0.6",
-    "object": "5bd4c9aab44fc7703290a9854bc75fd6aff30797",
-    "peeled_commit": "06777fbc549814809450bb52b359c6cface340ab",
+    "object": "5b5ab7421b8072007f32ea3c30ecf64dab19cf03",
+    "peeled_commit": "5aa89e72dd447cf47b63ccf8075c8cec6a524e8b",
     "published_to_remote": false
   },
   "artifact": {
     "name": "FastVRecorder-0.0.6-win-x64.zip",
-    "bytes": 68979502,
+    "bytes": 68981817,
     "entries": 346,
-    "sha256": "F8440322062DCE01F5747A49CC8CB7A14EAF59AAA03544247BF54C76A8D970AC",
-    "produced_by": "scripts/Publish.ps1 -Output dist-06777fb, then scripts/Package.ps1 -Source dist-06777fb -RebuildCandidate",
-    "produced_on": "Windows PowerShell 5.1 with .NET SDK 10.0.404"
+    "sha256": "5B67A6CD29030F3A48CE91A48396F6EC0B8E64789BE71DDF06EF3A1AB4D1CF8B",
+    "produced_by": "scripts/Publish.ps1 -SkipTests (isolated staging into dist\\FastVRecorder), then scripts/Package.ps1 -RebuildCandidate -Version 0.0.6",
+    "produced_on": "Windows PowerShell 5.1 with .NET SDK 10.0.404 (C:/Users/vacster/dotnet-sdk)"
   },
   "executable": {
     "name": "FastVRecorder.exe",
-    "sha256": "CFB81DF791EAD040F298320EBADD5505E0D0882AEE10050E10C9761BECC30100",
-    "product_version": "0.0.6+06777fbc549814809450bb52b359c6cface340ab",
+    "sha256": "C56239755D72ADB047BBB3113826FF8E3C87AB7567C27271520D8FCDB1F0EC11",
+    "bytes": 196096,
+    "product_version": "0.0.6+5aa89e72dd447cf47b63ccf8075c8cec6a524e8b",
     "file_version": "0.0.6.0",
     "self_contained": true,
     "included_frameworks": [
@@ -37,8 +38,8 @@
   "manifest": {
     "name": "publish-manifest.json",
     "entries": 345,
-    "sha256": "5BF780540A2580BF2DA27AFD9D60699CCB8BB75CC1F4DC232D702D48A9E89665",
-    "verification": "independent PowerShell re-hash of the extracted archive against every manifest entry: 345/345 match, 0 missing, 0 unexpected package files; the only extra file after the launch check was the expected runtime config/logs/fastvrecorder.log"
+    "sha256": "FC91ABF465B5AD7CEB55D265547969B4651EC4BAA5BCEE0CCF7CB149AAEAD715",
+    "verification": "independent Python re-hash of every archive entry against publish-manifest.json: 345/345 match, 0 missing, 0 unexpected package files; the archive holds 346 file entries, being the 345 manifest-owned files plus publish-manifest.json itself"
   },
   "package_policy": {
     "runtime_data_present_before_launch": false,
@@ -61,22 +62,27 @@
     "readme_version_markers": "exactly one **v0.0.6** marker in README.md, README.ee.md, README.ded.md and README.ja.md; VERSION is 0.0.6"
   },
   "verification": {
+    "actual_environment": {
+      "os": "Windows 10.0.26200 x64",
+      "sdk": ".NET SDK 10.0.404 at C:/Users/vacster/dotnet-sdk (the dotnet on PATH is a host without a usable SDK)",
+      "shells": "Windows PowerShell 5.1 (publish/package and publish safety), PowerShell 7 (pwsh) for the second publish-safety pass",
+      "volume": "repository and %TEMP% both on V:"
+    },
     "command": "dotnet test FastVRecorder.sln -c Release --nologo",
-    "environment": "FVR_REQUIRE_MP3=1",
-    "xunit_tests": 354,
-    "xunit_core": 184,
-    "xunit_integration": 170,
+    "environment": "FVR_REQUIRE_MP3=1 (set in the process environment for every recorded suite run)",
+    "xunit_tests": 382,
+    "xunit_core": 208,
+    "xunit_integration": 174,
     "xunit_failed": 0,
     "xunit_skipped": 0,
     "xunit_conditional_early_returns": 0,
-    "xunit_core_duration_seconds": 2,
-    "xunit_integration_duration_seconds": "12-14",
-    "xunit_command_wall_seconds": 21,
+    "xunit_core_duration_seconds": 9,
+    "xunit_integration_duration_seconds": 21,
+    "xunit_command_wall_seconds": 26.0,
     "project_local_result": "provenance/TEST_RESULTS.json (counts derived from the retained SAIPEN stdout; the installed parser reported totals:null and was not modified)",
-    "suite_runs_on_this_candidate": "3 full-suite runs (2 with FVR_REQUIRE_MP3=1), 0 failures; the earlier 315-test candidate recorded 20 consecutive green runs",
-    "slow_run_observation": "On the earlier 315-test candidate one run took 27 s while the shared V: volume reported 98-100% full. The slowdown was observed but its cause was not isolated in a controlled capture; it is recorded as an unexplained observation and is not classified as environmental.",
+    "suite_runs_on_this_candidate": "2 full-suite runs with FVR_REQUIRE_MP3=1, 0 failures; the SAIPEN suite recorder also ran the declared command with FVR_REQUIRE_MP3=1 (record below)",
     "mp3_required_env": "FVR_REQUIRE_MP3=1",
-    "mp3_execution_status": "real Media Foundation path executed; the suite passes with the requirement enforced, and the packaged launch logged 'Media Foundation probe: available=True in 168 ms'",
+    "mp3_execution_status": "real Media Foundation path executed; the suite passes with the requirement enforced",
     "publish_safety_passed": 161,
     "publish_safety_failed": 0,
     "publish_safety_skipped": 0,
@@ -86,23 +92,40 @@
     ],
     "clean_extraction_launch": {
       "verified": true,
-      "detail": "portable folder extracted to an empty directory; FastVRecorder.exe started, created config/, loaded default settings and 33 portable language overrides, registered Alt+0 and Ctrl+Alt+L, logged Media Foundation available=True, reported no recovery failures, and started in 3.853 s since process start"
+      "detail": "the archive was extracted to an empty directory (346 files). FastVRecorder.exe started from that folder, stayed alive, created config/, docs/, languages/, media/ and themes/, and was stopped by its own process id. The packaged executable reported ProductVersion 0.0.6+5aa89e72dd447cf47b63ccf8075c8cec6a524e8b. A fresh portable copy runs with diagnostics off by default, so the first-run extraction does not create a log file."
     },
-    "crash_harness_tests": "27 DurableFinalizationTests pass in the integration suite, including real process-kill restart semantics through FastVRecorder.CrashHarness",
-    "red_witness_pair": "tests/FastVRecorder.Integration.Tests/RedWitnessTests.cs uses only pre-existing APIs: all 4 witnesses FAIL on d732cf5 (pre-fix worktree) and PASS on 2220370 (the historical witness subject). The final 0.0.6 candidate is 06777fb and its executable reports 0.0.6+06777fb...; 2220370 is therefore not the release subject.",
-    "publish_attempts": "The first Publish.ps1 run failed during the install copy with 'Insufficient quota to complete the requested service.' and rolled back automatically; Get-Volume then reported about 163 GB free on V:. A clean retry to the same empty target succeeded. The failure was transient and its cause was not established, so it is recorded rather than classified.",
+    "crash_harness_tests": "27 DurableFinalizationTests pass inside the 174-test integration suite, including real process-kill restart semantics through FastVRecorder.CrashHarness",
+    "red_witness_pair_historical_t24": {
+      "subject_pair": "d732cf5 (pre-fix) -> 2220370 (post-fix)",
+      "detail": "tests/FastVRecorder.Integration.Tests/RedWitnessTests.cs uses only pre-existing APIs: all 4 witnesses FAIL on d732cf5 and PASS on 2220370. Preserved as history; 2220370 is not the release subject."
+    },
+    "red_witness_pair_t25": {
+      "subject_pair": "bc6f9bb (pre-fix) -> 06777fb (post-fix)",
+      "detail": "recorded in SAIPEN LOG E-360: 3/3 public-API witnesses failed on bc6f9bb. The test names were renamed during the T-25 build; their current counterparts are ForeignValidBackup_IsPreservedWhenThePrimaryAdvances, Commit_RefusesWhileAPendingIntentIsUnresolved and Recover_RefusesAnUnrelatedDestination. Preserved as history."
+    },
+    "red_witness_pair_t26": {
+      "subject_pair": "f802792 (pre-fix tree) -> 5aa89e7 (fixed tree)",
+      "witness_file": "tests/FastVRecorder.Core.Tests/Saihandoff10RedWitnessTests.cs",
+      "detail": "5 pre-existing-API witnesses fail 5/5 on a detached worktree of f802792 and pass 5/5 in the final 382-test suite on the corrected tree. RED evidence: StoreWithoutLease_DoesNotWriteTheSharedDocument observed the document rewritten to {\"global\": 2} while the lease holder was blocked; PeekOnDamagedCounters_CreatesNoWitness observed .corrupt created by a peek; LegacyIntent_UnrelatedOlderDestination_IsNotAdopted observed the pending record deleted and metadata adopted; BackupAdvancedInsideTheMutationWindow_IsNotDowngraded observed no warning and the newer backup overwritten; ReplacedSourceObject_IsNotMoved observed the replacement moved to the destination."
+    },
+    "independent_review": {
+      "scope": "one focused review of the four repaired paths by a separate reviewing agent at commit a80989c",
+      "findings": "two material issues: (1) a destination that could not be reopened after the move had its durable intent retired even though the object identity was unproven, leaving the index pointing at the old path with no record to repair it; (2) TryRecoverLegacyUnverified reported success when the record could not be retired. The review also noted that legacy records had no operator-facing resolution route.",
+      "resolution": "fixed in 5aa89e7: an unverifiable destination keeps the intent and returns an unproven-outcome diagnostic, only a proven object-identity mismatch retires it; the legacy route propagates retirement failure and returns false; the app exposes --resolve-rename=accept|abandon. Witnesses were added for the blocked-destination, failed-retirement, refusal-branch and lease-deferred-witness paths."
+    },
+    "publish_attempts": "No push or upload was attempted in this cycle. GitHub credentials are invalid on this host ('The token in default is invalid'; gh api user returns HTTP 401).",
     "reproducibility_scope": "The packaging step is byte-reproducible from the recorded staged tree (same manifest and hashes). Byte-reproducible compilation is not claimed: build inputs also include project-level properties, SDK version (10.0.404), icon/media/themes/languages and other packaged resources, so an identical src/tests/scripts tree alone does not prove an identical executable on a different SDK or media set."
   },
   "hardware_acceptance": {
     "status": "MANUAL_NOT_VERIFIED",
-    "detail": "This host currently exposes no default capture endpoint (Core Audio 0x80070490; the endpoint list has output devices only), so the ATR2100x path could not be exercised in this cycle. The packaged launch log records the same warning. Global hotkey registration is verified in the packaged app log; physical key presses, speech intelligibility and unplug/reconnect remain MANUAL.",
+    "detail": "PnP enumeration on this host lists a 'Microphone (ATR2100x-USB Microphone)' AudioEndpoint with status Unknown; the last dynamic Core Audio probe still returned 0x80070490 (no default capture endpoint). No authorized operator was available to speak, press Alt+0, pause/resume or replug the device, and unattended ambient recording is prohibited, so no physical acceptance check was performed.",
     "historical_nonzero_signal": "peak -66.2 / -65.7 dBFS, RMS -78.5 dBFS on the T-21 candidate line (non-zero capture, not speech-intelligibility proof)"
   },
   "publication": {
     "status": "PUBLICATION_PENDING_AUTH",
     "local_status": "LOCAL_VERIFIED",
     "remote_tag_present": false,
-    "detail": "git ls-remote --tags origin lists v0.0.1..v0.0.5 only; local main is ahead of origin/main. The local annotated tag v0.0.6 now names the rebuilt candidate 06777fb and was never published, so moving it did not replace a public release. No push, upload or force-replace was attempted; gh authentication is invalid on this host ('The token in default is invalid')."
+    "detail": "git ls-remote --tags origin lists v0.0.1..v0.0.5 only; the local annotated tag v0.0.6 (object 5b5ab742) names the rebuilt candidate 5aa89e7 and was never published, so moving it from the earlier local subjects did not replace a public release. No push, upload or force-replace was attempted; gh authentication is invalid on this host ('The token in default is invalid', HTTP 401)."
   },
   "superseded_candidates": [
     {
@@ -113,7 +136,17 @@
     {
       "subject": "269a0d44bd80461c45aaef4086298c8725ef14eb",
       "recorded_state": "315 tests (163 Core + 152 Integration); artifact 68,970,450 bytes, 346 entries, SHA-256 212328DAD46BC1B51563455679EF2CBB134C66C358A86068EA404122D6C0E90D; executable SHA-256 AE5010C06429F6BD3AB7B0D584C41E196E227553DF8923F5D8759AA90ECC151E; tag object 323c0c62c857faa11bc92a9643d9036c9edff426",
-      "status": "superseded by 06777fb; retained as historical evidence of the T-24 candidate"
+      "status": "superseded; retained as historical evidence of the T-24 candidate"
+    },
+    {
+      "subject": "06777fbc549814809450bb52b359c6cface340ab",
+      "recorded_state": "354 tests (184 Core + 170 Integration); artifact 68,979,502 bytes, 346 entries, SHA-256 F8440322062DCE01F5747A49CC8CB7A14EAF59AAA03544247BF54C76A8D970AC; executable SHA-256 CFB81DF791EAD040F298320EBADD5505E0D0882AEE10050E10C9761BECC30100; tag object 5bd4c9aab44fc7703290a9854bc75fd6aff30797",
+      "status": "superseded by the SAIHANDOFF-10 candidates; retained as historical evidence of the T-25 candidate"
+    },
+    {
+      "subject": "1140ac0d614c2b969bffbe4de775757f5e72cc13",
+      "recorded_state": "371 tests (198 Core + 173 Integration); artifact 68,981,168 bytes, 346 entries, SHA-256 7218FDF5F47241D7A9CADFBD1143AD344BAE3A48CFCF855082F06A44A1CB2D92; executable SHA-256 99AAF840312DFE55773AC1FFEADBEA0E31529239658B746BC0A8E56821532C84",
+      "status": "intermediate unpublished SAIHANDOFF-10 build, superseded within the same cycle by the review-fix commit 5aa89e7; never published"
     }
   ],
   "provenance_note": "Metadata-only commits may follow this product build. Product source identity is the src/tests/scripts tree set above: a later commit that leaves those trees unchanged builds the same product code. The artifact was produced by scripts/Publish.ps1 (self-contained win-x64) and scripts/Package.ps1 -RebuildCandidate, which re-opens the archive and verifies every entry against publish-manifest.json."
