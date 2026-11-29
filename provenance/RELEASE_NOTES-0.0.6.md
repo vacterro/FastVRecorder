@@ -73,22 +73,32 @@ portable, self-contained win-x64 build; no installer and no external .NET runtim
 ## Artifact
 
 - File: `release/FastVRecorder-0.0.6-win-x64.zip`
-- Bytes: 68,970,450
-- SHA-256: `212328DAD46BC1B51563455679EF2CBB134C66C358A86068EA404122D6C0E90D`
+- Bytes: 68,979,502
+- SHA-256: `F8440322062DCE01F5747A49CC8CB7A14EAF59AAA03544247BF54C76A8D970AC`
 - Extracted `FastVRecorder.exe`: SHA-256
-  `AE5010C06429F6BD3AB7B0D584C41E196E227553DF8923F5D8759AA90ECC151E`, product version
-  `0.0.6+269a0d4`, file version `0.0.6.0`, self-contained (included frameworks
+  `CFB81DF791EAD040F298320EBADD5505E0D0882AEE10050E10C9761BECC30100`, product version
+  `0.0.6+06777fb`, file version `0.0.6.0`, self-contained (included frameworks
   `Microsoft.NETCore.App 10.0.15`, `Microsoft.WindowsDesktop.App 10.0.15`).
-- Built from product commit `269a0d4` (annotated tag `v0.0.6` names that commit); the archive was
-  produced by Windows PowerShell 5.1 through `scripts/Publish.ps1` and
-  `scripts/Package.ps1 -RebuildCandidate`, which re-opened the archive and verified every entry
-  against `publish-manifest.json`. Machine-verifiable provenance is tracked at
-  `provenance/RELEASE_EVIDENCE.json`, independent of this gitignored `release/` directory.
+- Built from product commit `06777fb` (annotated tag `v0.0.6` names that commit); the archive was
+  produced through `scripts/Publish.ps1` and `scripts/Package.ps1 -RebuildCandidate`, which
+  re-opened the archive and verified every entry against `publish-manifest.json`. An independent
+  PowerShell re-hash of the extracted tree matched all 345 manifest entries, with no unexpected
+  package files.
+- The first install-copy attempt stopped with a transient `Insufficient quota to complete the
+  requested service.` error and rolled back automatically (the V: volume then reported about
+  163 GB free); a clean retry to the same empty target succeeded. The failure is recorded as an
+  unexplained transient, not classified as environmental.
+- Machine-verifiable provenance is tracked at `provenance/RELEASE_EVIDENCE.json`, independent of
+  this gitignored `release/` directory. It also lists the superseded 272- and 315-test candidates
+  with their own hashes so historical evidence is not confused with the current artifact.
 - Size and SHA-256 are also recorded in `release/SHA256SUMS.txt` (generated from the verified
   archive).
 - Contents: 346 entries (345 manifest-owned files plus `publish-manifest.json`), including all four
   README files (`README.md`, `README.ee.md`, `README.ded.md`, `README.ja.md`); no `config/`,
   `Recordings/`, logs, journals, partial/recovered files, staging metadata or publication locks.
+- Packaging is byte-reproducible from the recorded staged tree; byte-reproducible compilation is
+  not claimed, because build inputs also include project properties, the SDK version, media,
+  themes, languages and other packaged resources.
 
 ## Release surface (T-14 candidate)
 

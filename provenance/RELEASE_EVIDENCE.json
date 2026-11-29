@@ -1,29 +1,32 @@
 {
   "schema": 1,
   "release_version": "0.0.6",
-  "generated_at_utc": "2026-11-29T08:15:00Z",
-  "product_source_commit": "269a0d44bd80461c45aaef4086298c8725ef14eb",
+  "generated_at_utc": "2026-11-29T15:00:00Z",
+  "product_source_commit": "06777fbc549814809450bb52b359c6cface340ab",
+  "product_source_subject": "fix(correctness): close SAIHANDOFF-9 receipt, rename and scratch boundaries",
   "product_source_trees": {
-    "src": "27ac103ea276d5eb010c8bc8124e801b3cc1e608",
-    "tests": "349bd22d813daf5b846290716abcffee5491779e",
+    "src": "a0e56344e12390121af6d11fcd0c3a6c67109cb3",
+    "tests": "9a879de6b0ed0704a4289de7d031575b1ce25994",
     "scripts": "5ff5469d124363e2aa5fad4fb2311a0c67d6394b"
   },
   "tag": {
     "name": "v0.0.6",
-    "object": "323c0c62c857faa11bc92a9643d9036c9edff426",
-    "peeled_commit": "269a0d44bd80461c45aaef4086298c8725ef14eb",
+    "object": "5bd4c9aab44fc7703290a9854bc75fd6aff30797",
+    "peeled_commit": "06777fbc549814809450bb52b359c6cface340ab",
     "published_to_remote": false
   },
   "artifact": {
     "name": "FastVRecorder-0.0.6-win-x64.zip",
-    "bytes": 68970450,
+    "bytes": 68979502,
     "entries": 346,
-    "sha256": "212328DAD46BC1B51563455679EF2CBB134C66C358A86068EA404122D6C0E90D"
+    "sha256": "F8440322062DCE01F5747A49CC8CB7A14EAF59AAA03544247BF54C76A8D970AC",
+    "produced_by": "scripts/Publish.ps1 -Output dist-06777fb, then scripts/Package.ps1 -Source dist-06777fb -RebuildCandidate",
+    "produced_on": "Windows PowerShell 5.1 with .NET SDK 10.0.404"
   },
   "executable": {
     "name": "FastVRecorder.exe",
-    "sha256": "AE5010C06429F6BD3AB7B0D584C41E196E227553DF8923F5D8759AA90ECC151E",
-    "product_version": "0.0.6+269a0d44bd80461c45aaef4086298c8725ef14eb",
+    "sha256": "CFB81DF791EAD040F298320EBADD5505E0D0882AEE10050E10C9761BECC30100",
+    "product_version": "0.0.6+06777fbc549814809450bb52b359c6cface340ab",
     "file_version": "0.0.6.0",
     "self_contained": true,
     "included_frameworks": [
@@ -34,11 +37,11 @@
   "manifest": {
     "name": "publish-manifest.json",
     "entries": 345,
-    "sha256": "8C127CCDAF26A3F0DDD2B8F0F5532E2B95088999D04C39F9285DD65B62E831B7",
-    "verification": "every entry re-hashed from the extracted archive: 345/345 match, 0 missing, 0 extra, no runtime data"
+    "sha256": "5BF780540A2580BF2DA27AFD9D60699CCB8BB75CC1F4DC232D702D48A9E89665",
+    "verification": "independent PowerShell re-hash of the extracted archive against every manifest entry: 345/345 match, 0 missing, 0 unexpected package files; the only extra file after the launch check was the expected runtime config/logs/fastvrecorder.log"
   },
   "package_policy": {
-    "runtime_data_present": false,
+    "runtime_data_present_before_launch": false,
     "forbidden_content_checked": [
       "config/",
       "Recordings/",
@@ -58,43 +61,59 @@
     "readme_version_markers": "exactly one **v0.0.6** marker in README.md, README.ee.md, README.ded.md and README.ja.md; VERSION is 0.0.6"
   },
   "verification": {
-    "xunit_tests": 315,
-    "xunit_core": 163,
-    "xunit_integration": 152,
+    "command": "dotnet test FastVRecorder.sln -c Release --nologo",
+    "environment": "FVR_REQUIRE_MP3=1",
+    "xunit_tests": 354,
+    "xunit_core": 184,
+    "xunit_integration": 170,
     "xunit_failed": 0,
     "xunit_skipped": 0,
     "xunit_conditional_early_returns": 0,
-    "xunit_wall_time_seconds": 20.0,
-    "xunit_integration_duration_seconds": 13,
+    "xunit_core_duration_seconds": 2,
+    "xunit_integration_duration_seconds": "12-14",
+    "xunit_command_wall_seconds": 21,
+    "suite_runs_on_this_candidate": "3 full-suite runs (2 with FVR_REQUIRE_MP3=1), 0 failures; the earlier 315-test candidate recorded 20 consecutive green runs",
+    "slow_run_observation": "On the earlier 315-test candidate one run took 27 s while the shared V: volume reported 98-100% full. The slowdown was observed but its cause was not isolated in a controlled capture; it is recorded as an unexplained observation and is not classified as environmental.",
     "mp3_required_env": "FVR_REQUIRE_MP3=1",
-    "mp3_execution_status": "real Media Foundation path executed (probe available=True, encoder tests pass with the requirement enforced)",
+    "mp3_execution_status": "real Media Foundation path executed; the suite passes with the requirement enforced, and the packaged launch logged 'Media Foundation probe: available=True in 168 ms'",
     "publish_safety_passed": 161,
     "publish_safety_failed": 0,
     "publish_safety_skipped": 0,
+    "publish_safety_commands": [
+      "powershell.exe -NoProfile -ExecutionPolicy Bypass -File scripts/Test-PublishSafety.ps1 -> 161/0/0",
+      "pwsh -NoProfile -ExecutionPolicy Bypass -File scripts/Test-PublishSafety.ps1 -> 161/0/0"
+    ],
     "clean_extraction_launch": {
       "verified": true,
-      "detail": "portable folder extracted to an empty directory; FastVRecorder.exe started, created config/, registered Alt+0 and Ctrl+Alt+L, Media Foundation probe available=True, startup timing 1.5 s since process start"
+      "detail": "portable folder extracted to an empty directory; FastVRecorder.exe started, created config/, loaded default settings and 33 portable language overrides, registered Alt+0 and Ctrl+Alt+L, logged Media Foundation available=True, reported no recovery failures, and started in 3.853 s since process start"
     },
-    "stability_runs": "20 consecutive full-suite runs, 0 failures, plus one environment-induced slow run at 27 s while the shared V: volume reported 98-100% full (failure identity not captured; not reproducible in 20 further runs)",
-    "slowest_tests": [
-      "DurableFinalizationTests.SegmentRotation_ProducesTwoVerifiedIndexedSegments 3.19 s",
-      "RecordingEngineTests.RapidSessions_HaveUniqueIdsAndSuccessOutcome 0.95 s",
-      "RecordingEngineTests.PauseFreezesElapsedAndResumeContinues 0.83 s",
-      "RecordingEngineTests.QueueOverflow_IsPartialSavedWithHistoryNote 0.78 s"
-    ],
-    "crash_harness_tests": "27 DurableFinalizationTests pass, including real process-kill restart semantics",
-    "red_witness_pair": "tests/FastVRecorder.Integration.Tests/RedWitnessTests.cs uses only pre-existing APIs: all 4 witnesses FAIL on d732cf5 (pre-fix worktree) and PASS on 2220370. The archive embeds its own product version (0.0.6+2220370), so the payload names the exact commit that produced it; the zip packaging step alone is byte-reproducible."
+    "crash_harness_tests": "27 DurableFinalizationTests pass in the integration suite, including real process-kill restart semantics through FastVRecorder.CrashHarness",
+    "red_witness_pair": "tests/FastVRecorder.Integration.Tests/RedWitnessTests.cs uses only pre-existing APIs: all 4 witnesses FAIL on d732cf5 (pre-fix worktree) and PASS on 2220370 (the historical witness subject). The final 0.0.6 candidate is 06777fb and its executable reports 0.0.6+06777fb...; 2220370 is therefore not the release subject.",
+    "publish_attempts": "The first Publish.ps1 run failed during the install copy with 'Insufficient quota to complete the requested service.' and rolled back automatically; Get-Volume then reported about 163 GB free on V:. A clean retry to the same empty target succeeded. The failure was transient and its cause was not established, so it is recorded rather than classified.",
+    "reproducibility_scope": "The packaging step is byte-reproducible from the recorded staged tree (same manifest and hashes). Byte-reproducible compilation is not claimed: build inputs also include project-level properties, SDK version (10.0.404), icon/media/themes/languages and other packaged resources, so an identical src/tests/scripts tree alone does not prove an identical executable on a different SDK or media set."
   },
   "hardware_acceptance": {
     "status": "MANUAL_NOT_VERIFIED",
-    "detail": "This host currently exposes no capture endpoint (Core Audio 0x80070490, endpoint list has output devices only), so the ATR2100x path could not be exercised in this cycle. Global hotkey registration is verified in the packaged app log; physical key presses, speech intelligibility and unplug/reconnect remain MANUAL.",
+    "detail": "This host currently exposes no default capture endpoint (Core Audio 0x80070490; the endpoint list has output devices only), so the ATR2100x path could not be exercised in this cycle. The packaged launch log records the same warning. Global hotkey registration is verified in the packaged app log; physical key presses, speech intelligibility and unplug/reconnect remain MANUAL.",
     "historical_nonzero_signal": "peak -66.2 / -65.7 dBFS, RMS -78.5 dBFS on the T-21 candidate line (non-zero capture, not speech-intelligibility proof)"
   },
   "publication": {
     "status": "PUBLICATION_PENDING_AUTH",
     "local_status": "LOCAL_VERIFIED",
     "remote_tag_present": false,
-    "detail": "git ls-remote --tags origin lists v0.0.1..v0.0.5 only; local main is ahead of origin/main. No push, upload or force-replace was attempted; repository credentials are unavailable on this host."
+    "detail": "git ls-remote --tags origin lists v0.0.1..v0.0.5 only; local main is ahead of origin/main. The local annotated tag v0.0.6 now names the rebuilt candidate 06777fb and was never published, so moving it did not replace a public release. No push, upload or force-replace was attempted; gh authentication is invalid on this host ('The token in default is invalid')."
   },
-  "provenance_note": "Metadata-only commits may follow this product build. Product source identity is the src/tests/scripts tree set above: any later commit that leaves those trees unchanged builds identical product code. The artifact was produced by scripts/Publish.ps1 (self-contained win-x64) and scripts/Package.ps1 -RebuildCandidate, which re-opens the archive and verifies every entry against publish-manifest.json."
+  "superseded_candidates": [
+    {
+      "subject": "e994a2e",
+      "recorded_state": "272 tests (143 Core + 129 Integration); artifact FastVRecorder-0.0.6-win-x64.zip, 68,956,610 bytes, 346 entries, SHA-256 28F1FADB (full hash in the T-23 record)",
+      "status": "superseded; retained as historical evidence of the T-14/T-23 release surface"
+    },
+    {
+      "subject": "269a0d44bd80461c45aaef4086298c8725ef14eb",
+      "recorded_state": "315 tests (163 Core + 152 Integration); artifact 68,970,450 bytes, 346 entries, SHA-256 212328DAD46BC1B51563455679EF2CBB134C66C358A86068EA404122D6C0E90D; executable SHA-256 AE5010C06429F6BD3AB7B0D584C41E196E227553DF8923F5D8759AA90ECC151E; tag object 323c0c62c857faa11bc92a9643d9036c9edff426",
+      "status": "superseded by 06777fb; retained as historical evidence of the T-24 candidate"
+    }
+  ],
+  "provenance_note": "Metadata-only commits may follow this product build. Product source identity is the src/tests/scripts tree set above: a later commit that leaves those trees unchanged builds the same product code. The artifact was produced by scripts/Publish.ps1 (self-contained win-x64) and scripts/Package.ps1 -RebuildCandidate, which re-opens the archive and verifies every entry against publish-manifest.json."
 }
