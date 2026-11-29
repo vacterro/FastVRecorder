@@ -156,8 +156,17 @@ public static class RecoverySidecar
     /// Deterministic test seam: invoked after an existing receipt was classified as owned and
     /// before the destination is reopened for mutation. A test uses it to prove that a replacement
     /// appearing in that window is preserved instead of inheriting the earlier classification.
+    /// Thread-local on purpose: test classes run in parallel, so a process-wide hook would let one
+    /// test's mutation land in another test's receipt.
     /// </summary>
-    public static Action<string>? BeforeMutationHook { get; set; }
+    [ThreadStatic]
+    private static Action<string>? _beforeMutationHook;
+
+    public static Action<string>? BeforeMutationHook
+    {
+        get => _beforeMutationHook;
+        set => _beforeMutationHook = value;
+    }
 
     /// <summary>Legacy shape: unclassified read. Prefer <see cref="Probe"/> for ownership decisions.</summary>
     public static RecoveryMetadata? TryRead(string path, out string? error)

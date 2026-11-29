@@ -26,12 +26,34 @@ public sealed class VerifiedAudioFile : IDisposable
     /// <summary>The object identity of the held file; null when it could not be read.</summary>
     public FileIdentity? Identity { get; }
 
-    /// <summary>True while this exact object is still reachable through <paramref name="path"/>.</summary>
-    public bool IsStillAt(string path)
+    /// <summary>Outcome of re-checking which object a pathname currently resolves to.</summary>
+    public enum PathState
     {
-        if (_disposed || Identity is not { } identity) return false;
+        /// <summary>The pathname still resolves to this exact object.</summary>
+        SameObject,
+
+        /// <summary>The pathname was removed or now resolves to a different object.</summary>
+        Replaced,
+
+        /// <summary>The pathname could not be opened right now, so nothing can be concluded.</summary>
+        Unavailable,
+    }
+
+    /// <summary>
+    /// Re-checks <paramref name="path"/> against this object's identity. A busy or momentarily
+    /// inaccessible path is reported as <see cref="PathState.Unavailable"/>, never as a
+    /// replacement: a transient sharing or antivirus denial is not proof that the bytes changed.
+    /// </summary>
+    public PathState CheckAt(string path)
+    {
+        if (_disposed || Identity is not { } identity) return PathState.Unavailable;
         using var current = OwnedFile.TryOpen(path, identity);
-        return current is not null;
+        if (current is not null) return PathState.SameObject;
+        if (!File.Exists(path)) return PathState.Replaced;
+        var reason = OwnedFile.LastAttemptError;
+        return reason is not null && reason.Contains("changed while it was being opened", StringComparison.Ordinal)
+            ? PathState.Replaced
+            : PathState.Unavailable;
     }
 
     public string Path { get; }

@@ -1865,15 +1865,32 @@ public sealed class RecoveryService
             return null;
         }
 
-        if (publishedOutput is not null && !publishedOutput.IsStillAt(outputPath))
+        if (publishedOutput is not null)
         {
-            // The name no longer resolves to the bytes this call published and verified: indexing
-            // it would attribute a competing file to this recording. The part stays recoverable and
-            // the competing file keeps its bytes.
-            Fail(partPath, "The published output was replaced before it could be indexed; the part was kept.",
-                unrecoverableMarker, report, permanent: false);
-            TryDiscard(publishedOutput);
-            return null;
+            var publishedState = publishedOutput.CheckAt(outputPath);
+            if (publishedState == VerifiedAudioFile.PathState.Unavailable)
+            {
+                // A busy path proves nothing about the bytes. Keep the verified output and the
+                // journal entry so the next pass adopts it instead of discarding real audio.
+                publishedOutput.Dispose();
+                report.Failed.Add(new RecoveryFailure
+                {
+                    Path = partPath,
+                    Error = "The published output could not be rechecked right now; the audio and the receipt were kept for the next pass.",
+                });
+                return null;
+            }
+
+            if (publishedState == VerifiedAudioFile.PathState.Replaced)
+            {
+                // The name no longer resolves to the bytes this call published and verified:
+                // indexing it would attribute a competing file to this recording. The competing
+                // file keeps its bytes and the part stays recoverable.
+                Fail(partPath, "The published output was replaced before it could be indexed; the part was kept.",
+                    unrecoverableMarker, report, permanent: false);
+                publishedOutput.Dispose();
+                return null;
+            }
         }
 
         var duration = TimeSpan.FromSeconds((double)written / format.AverageBytesPerSecond);

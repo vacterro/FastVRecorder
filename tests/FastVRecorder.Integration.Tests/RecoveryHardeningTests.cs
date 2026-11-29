@@ -93,7 +93,9 @@ public sealed class RecoveryHardeningTests : TempDirectoryTest
         var service = new RecoveryService(harness.Paths, harness.Journal, harness.History, NullLog.Instance, () => harness.Settings);
         var report = service.RecoverAll();
 
-        Assert.Single(report.Recovered);
+        Assert.True(report.Recovered.Count == 1,
+            "recovered=" + report.Recovered.Count + " failed=" +
+            string.Join(" | ", report.Failed.Select(f => f.Error)));
         Assert.True(File.Exists(sentinel));
         Assert.Empty(File.ReadAllBytes(sentinel));
         Assert.True(File.Exists(part));
