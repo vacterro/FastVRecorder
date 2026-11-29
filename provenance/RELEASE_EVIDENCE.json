@@ -72,6 +72,7 @@
     "xunit_core_duration_seconds": 2,
     "xunit_integration_duration_seconds": "12-14",
     "xunit_command_wall_seconds": 21,
+    "project_local_result": "provenance/TEST_RESULTS.json (counts derived from the retained SAIPEN stdout; the installed parser reported totals:null and was not modified)",
     "suite_runs_on_this_candidate": "3 full-suite runs (2 with FVR_REQUIRE_MP3=1), 0 failures; the earlier 315-test candidate recorded 20 consecutive green runs",
     "slow_run_observation": "On the earlier 315-test candidate one run took 27 s while the shared V: volume reported 98-100% full. The slowdown was observed but its cause was not isolated in a controlled capture; it is recorded as an unexplained observation and is not classified as environmental.",
     "mp3_required_env": "FVR_REQUIRE_MP3=1",
