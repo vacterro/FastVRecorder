@@ -370,55 +370,27 @@ public sealed class HistoryViewModel : ObservableObject
             if (!Path.HasExtension(name)) name += Path.GetExtension(oldPath);
             var safe = Path.GetFileName(PathSafety.SanitizeComponent(name, Path.GetFileName(oldPath)));
             var target = Path.Combine(directory, safe);
-            if (string.Equals(target, oldPath, StringComparison.OrdinalIgnoreCase))
-            {
-                IsRenaming = false;
-                return;
-            }
 
-            if (File.Exists(target) || Directory.Exists(target))
+            // The coordinator owns the transaction: a durable intent precedes the move, the
+            // destination is proven to carry this recording's bytes, and the index is rewritten
+            // before the intent is retired. A failure before the move leaves both the recording
+            // and every History field untouched, and is shown to the user.
+            var outcome = HistoryRenameCoordinator.Commit(_history, _renameJournalPath(), oldPath, target);
+            IsRenaming = false;
+            if (outcome.Status == HistoryRenameStatus.Committed)
             {
-                ErrorText = _loc["Hist.RenameFailed"] + "the file name already exists.";
-                return;
-            }
-
-            // The intent is recorded before the file moves and removed only once the index names
-            // the new path. A crash in between is repaired on the next start, so the rename can
-            // never leave the recording unindexed with its notes and pin state lost.
-            var intentWritten = HistoryRenameJournal.Begin(_renameJournalPath(), oldPath, target, out var intentError);
-            try
-            {
-                File.Move(oldPath, target, overwrite: false);
-            }
-            catch
-            {
-                HistoryRenameJournal.Complete(_renameJournalPath());
-                throw;
-            }
-
-            var indexed = _history.TryRename(oldPath, target);
-            if (indexed)
-            {
-                HistoryRenameJournal.Complete(_renameJournalPath());
-                IsRenaming = false;
                 StatusText = _loc["Common.Saved"];
+                ErrorText = outcome.Message ?? string.Empty;
+            }
+            else if (outcome.Status == HistoryRenameStatus.AlreadyNamed)
+            {
+                StatusText = string.Empty;
                 ErrorText = string.Empty;
             }
             else
             {
-                // The audio was renamed; the index write did not reach the disk. The intent stays
-                // so the next start finishes the job instead of showing a missing recording.
-                IsRenaming = false;
                 StatusText = string.Empty;
-                ErrorText = _loc["Hist.RenameFailed"] +
-                            "the file was renamed but the History index could not be saved (" +
-                            (_history.LastSaveError ?? "unknown persistence failure") +
-                            "); it will be repaired on the next start.";
-            }
-
-            if (!intentWritten && !string.IsNullOrWhiteSpace(intentError))
-            {
-                ErrorText = _loc["Hist.RenameFailed"] + intentError;
+                ErrorText = _loc["Hist.RenameFailed"] + outcome.Message;
             }
 
             Refresh();

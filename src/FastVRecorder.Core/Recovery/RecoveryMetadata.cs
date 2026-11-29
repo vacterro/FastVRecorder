@@ -140,7 +140,9 @@ public readonly record struct ReceiptProbe(ReceiptOwnership Ownership, RecoveryM
 ///    transaction (same <c>RecordingId</c> and <c>PartPath</c>). Anything else - a foreign
 ///    document, damaged bytes, another transaction's receipt, a link - is preserved and reported.
 /// 3. Every update is written through the handle whose bytes were classified, so a replacement
-///    between classification and mutation is neither truncated nor overwritten.
+///    between classification and mutation is neither truncated nor overwritten. The handle binds
+///    the file object, not its bytes against a peer that opened it with write sharing: no
+///    cross-process serialization of concurrent receipt writes is claimed.
 /// 4. The previous generation is written to <c>.bak</c> first, and recovery reads that generation
 ///    when the primary is damaged.
 /// </summary>
@@ -274,9 +276,19 @@ public static class RecoverySidecar
     /// transaction's receipt. Never replaces an unrelated document, another transaction's receipt,
     /// a reparse point or a multiply-linked file.
     /// </summary>
-    public static bool TryWrite(string path, RecoveryMetadata metadata, out string? error)
+    public static bool TryWrite(string path, RecoveryMetadata metadata, out string? error) =>
+        TryWrite(path, metadata, out error, out _);
+
+    /// <summary>
+    /// Same contract as <see cref="TryWrite(string, RecoveryMetadata, out string?)"/>, and also
+    /// reports when the previous generation could not be kept in the backup slot even though the
+    /// primary update succeeded. A null <paramref name="warning"/> means the update was fully
+    /// crash-safe; a non-null warning is durability information, never a reason to retry blindly.
+    /// </summary>
+    public static bool TryWrite(string path, RecoveryMetadata metadata, out string? error, out string? warning)
     {
         error = null;
+        warning = null;
         if (string.IsNullOrWhiteSpace(path))
         {
             error = "No receipt path was supplied.";
@@ -314,6 +326,8 @@ public static class RecoverySidecar
                     }
 
                     // Re-classify the bytes behind this handle: the object must still be ours.
+                    // The handle binds the object, not its bytes against a peer that shares write
+                    // access; cross-process serialization of the write itself is not claimed.
                     var current = ReadText(file.Stream);
                     var currentMetadata = current is null ? null : Parse(current, out _);
                     if (currentMetadata is null || !IsAppReceipt(currentMetadata) ||
@@ -323,7 +337,7 @@ public static class RecoverySidecar
                         return false;
                     }
 
-                    WritePreviousGeneration(path, current!, out _);
+                    WritePreviousGeneration(path, current!, currentMetadata, out warning);
                     return WriteThrough(file, bytes, out error);
                 }
 
@@ -463,30 +477,80 @@ public static class RecoverySidecar
     }
 
     /// <summary>
-    /// Keeps the generation that is about to be replaced. A backup that is already a foreign or
-    /// damaged document is left exactly as it is; the update proceeds without a backup then.
+    /// Keeps the generation that is about to be replaced. The backup slot is only written when it
+    /// provably belongs to this transaction and holds no newer generation; a foreign, damaged,
+    /// unreadable, newer or replaced backup keeps every byte and the failure is reported through
+    /// <paramref name="warning"/>. A missing backup is created exclusively.
     /// </summary>
-    private static void WritePreviousGeneration(string path, string previousText, out string? error)
+    private static bool WritePreviousGeneration(
+        string path,
+        string previousText,
+        RecoveryMetadata previous,
+        out string? warning)
     {
-        error = null;
+        warning = null;
         var backupPath = path + ".bak";
-        var probe = Probe(backupPath, expected: null);
-        if (probe.Ownership == ReceiptOwnership.Missing)
+        var probe = Probe(backupPath, previous);
+        switch (probe.Ownership)
         {
-            using var created = GuardedFile.TryCreateNew(backupPath, out error);
-            if (created is null) return;
-            WriteTextThrough(created.Stream, previousText);
-            return;
-        }
+            case ReceiptOwnership.Missing:
+            {
+                using var created = GuardedFile.TryCreateNew(backupPath, out var createError);
+                if (created is null)
+                {
+                    warning = "The previous receipt generation could not be preserved at " + backupPath +
+                              " (" + createError + "); the primary was updated without a backup.";
+                    return false;
+                }
 
-        if (probe.Ownership != ReceiptOwnership.Owned) return;
-        using var file = GuardedFile.TryOpenExisting(backupPath, GuardedAccess.ReadWrite, out error);
-        if (file is null) return;
-        WriteTextThrough(file.Stream, previousText);
+                return WriteTextThrough(created.Stream, previousText, backupPath, out warning);
+            }
+
+            case ReceiptOwnership.Owned:
+            {
+                // Never replace a newer durable generation with an older one: the backup is then
+                // the last durable receipt and must not be downgraded.
+                if (probe.Metadata is { } held && held.Revision > previous.Revision)
+                {
+                    warning = "The receipt backup holds a newer generation than the primary (" +
+                              held.Revision + " > " + previous.Revision + "); it was preserved and not downgraded.";
+                    return false;
+                }
+
+                BeforeMutationHook?.Invoke(backupPath);
+                using var file = GuardedFile.TryOpenExisting(backupPath, GuardedAccess.ReadWrite, out var openError);
+                if (file is null)
+                {
+                    warning = "The previous receipt generation could not be preserved at " + backupPath +
+                              " (" + openError + "); the primary was updated without a backup.";
+                    return false;
+                }
+
+                // The same classification is repeated on the bytes behind the acquired handle, so
+                // a replacement in the classification-to-mutation window is never overwritten.
+                var current = ReadText(file.Stream);
+                var currentMetadata = current is null ? null : Parse(current, out _);
+                if (currentMetadata is null || !IsAppReceipt(currentMetadata) ||
+                    !BelongsToSameTransaction(currentMetadata, previous))
+                {
+                    warning = "The receipt backup changed between classification and update; it was preserved.";
+                    return false;
+                }
+
+                return WriteTextThrough(file.Stream, previousText, backupPath, out warning);
+            }
+
+            default:
+                warning = "The receipt backup is not owned by this transaction and was preserved (" +
+                          (probe.Error ?? probe.Ownership.ToString()) +
+                          "); the primary was updated without a backup.";
+                return false;
+        }
     }
 
-    private static void WriteTextThrough(Stream stream, string text)
+    private static bool WriteTextThrough(Stream stream, string text, string path, out string? warning)
     {
+        warning = null;
         try
         {
             var bytes = Encoding.UTF8.GetBytes(text);
@@ -495,10 +559,13 @@ public static class RecoverySidecar
             stream.Write(bytes, 0, bytes.Length);
             stream.Flush();
             if (stream is FileStream fs) fs.Flush(flushToDisk: true);
+            return true;
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or NotSupportedException)
         {
-            // A missing backup generation never blocks the primary update.
+            warning = "The previous receipt generation could not be written to " + path +
+                      " (" + ex.Message + "); the primary was updated without a backup.";
+            return false;
         }
     }
 

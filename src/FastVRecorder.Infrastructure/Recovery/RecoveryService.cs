@@ -69,6 +69,13 @@ public sealed class RecoveryService
     /// </summary>
     internal Action<string>? OutputPublishedHook;
 
+    /// <summary>
+    /// Test seam: invoked with the private scratch path once its object identity was captured and
+    /// the writer closed, before verification. A test can replace the scratch name here and prove
+    /// that failure cleanup keeps the replacement.
+    /// </summary>
+    internal Action<string>? ScratchCreatedHook;
+
     private void Stage(string stage) => StageHook?.Invoke(stage);
 
     // Recovery is a startup housekeeping task, not a filesystem crawler: bound both dimensions
@@ -1733,15 +1740,24 @@ public sealed class RecoveryService
             }
 
             var temporary = outputPath + ".tmp-" + Guid.NewGuid().ToString("N");
+            FileIdentity? scratchIdentity = null;
             try
             {
-                using (var writer = WavStreamWriter.CreateNew(temporary, format, dataBytes + format.BlockAlign))
+                // The scratch object is identified from the moment its name is created, so every
+                // failure path can delete exactly these bytes and never whatever later carries the
+                // temporary name.
+                using (var scratchStream = new FileStream(
+                           temporary, FileMode.CreateNew, FileAccess.ReadWrite, FileShare.Read, 1 << 16))
                 {
+                    scratchIdentity = OwnedFile.TryGetIdentity(scratchStream.SafeFileHandle);
+                    using var writer = WavStreamWriter.Adopt(scratchStream, temporary, format, dataBytes + format.BlockAlign);
                     using var source = new FileStream(partPath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete, 1 << 16);
                     source.Position = info.DataOffset;
                     written = CopyWholeFrames(source, writer, dataBytes);
                     writer.Complete();
                 }
+
+                ScratchCreatedHook?.Invoke(temporary);
 
                 if (written == 0)
                 {
@@ -1812,7 +1828,7 @@ public sealed class RecoveryService
                 // A locked/removed/malformed volume is transient: keep the journal and retry later.
                 _log.Warn($"Recovery I/O failed for {partPath}; the partial file and journal were kept: {ex.Message}");
                 report.Failed.Add(new RecoveryFailure { Path = partPath, Error = "Transient recovery failure: " + ex.Message });
-                TryDiscard(publishedOutput);
+                // The finally below disposes or deletes exactly the objects this call created.
                 return null;
             }
             finally
@@ -1820,10 +1836,9 @@ public sealed class RecoveryService
                 if (!movedOutput)
                 {
                     // Never leaves a half-published output behind; a replacement keeps its bytes.
-                    TryDiscard(publishedOutput);
+                    if (publishedOutput is not null) TryDiscard(publishedOutput);
+                    else DiscardScratch(temporary, scratchIdentity);
                 }
-
-                TryDelete(temporary);
             }
         }
 
@@ -1912,10 +1927,14 @@ public sealed class RecoveryService
             metadata.SourceDataSha256 = outputPcmSha256;
             // Same ownership contract as the recorder: only this transaction's valid receipt may
             // be updated, and an unrelated document at the receipt name is preserved.
-            metaWritten = RecoverySidecar.TryWrite(metaPath, metadata, out var metaError);
+            metaWritten = RecoverySidecar.TryWrite(metaPath, metadata, out var metaError, out var metaBackupWarning);
             if (!metaWritten)
             {
                 _log.Warn("The recovery receipt could not be updated; it was preserved: " + metaPath + " " + metaError);
+            }
+            else if (metaBackupWarning is not null)
+            {
+                _log.Warn("The recovery receipt was updated without keeping its previous generation: " + metaBackupWarning);
             }
         }
 
@@ -2678,15 +2697,37 @@ public sealed class RecoveryService
         }
     }
 
-    private static void TryDelete(string path)
+    /// <summary>
+    /// Removes a private recovery scratch file only while it is the exact object this call
+    /// created. A replacement keeps its bytes; scratch whose identity was never captured is left
+    /// in place, because an unproven delete is worse than an identifiable residue.
+    /// </summary>
+    private void DiscardScratch(string path, FileIdentity? identity)
     {
-        try
+        if (identity is null)
         {
-            if (File.Exists(path)) File.Delete(path);
+            if (File.Exists(path))
+            {
+                _log.Warn("A recovery scratch file has no recorded identity; it was preserved: " + path);
+            }
+
+            return;
         }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+
+        using var owned = OwnedFile.TryOpen(path, identity);
+        if (owned is null)
         {
-            // Best effort.
+            if (File.Exists(path))
+            {
+                _log.Warn("A recovery scratch file was replaced; it was preserved: " + path);
+            }
+
+            return;
+        }
+
+        if (!owned.TryDelete())
+        {
+            _log.Warn("A recovery scratch file could not be removed; it was preserved: " + path);
         }
     }
 

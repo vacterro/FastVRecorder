@@ -152,6 +152,82 @@ public sealed class CounterPersistenceSafetyTests : TempDirectoryTest
     }
 
     [Fact]
+    public async Task OverlappingAllocationsInTwoInstances_AreSerialized()
+    {
+        var first = NewStore();
+        var second = NewStore();
+        using var allocated = new ManualResetEventSlim(false);
+        using var release = new ManualResetEventSlim(false);
+        var observed = 0;
+
+        JsonCounterStore.AllocationObservedHook.Value = () =>
+        {
+            // Only the first allocation (which holds the lease) blocks here.
+            if (Interlocked.Exchange(ref observed, 1) == 0)
+            {
+                allocated.Set();
+                Assert.True(release.Wait(TimeSpan.FromSeconds(10)), "The test never released the first allocation.");
+            }
+        };
+
+        try
+        {
+            var firstTask = Task.Run(() => first.Next("global"));
+            Assert.True(allocated.Wait(TimeSpan.FromSeconds(10)), "The first allocation never reached the hook.");
+
+            // Started while the first store holds the lease and has not persisted yet.
+            var secondTask = Task.Run(() => second.Next("global"));
+            await Task.Delay(150);
+            release.Set();
+
+            var firstValue = await firstTask.WaitAsync(TimeSpan.FromSeconds(10));
+            var secondValue = await secondTask.WaitAsync(TimeSpan.FromSeconds(10));
+
+            Assert.Equal(1, firstValue);
+            Assert.Equal(2, secondValue);
+        }
+        finally
+        {
+            JsonCounterStore.AllocationObservedHook.Value = null;
+            release.Set();
+        }
+    }
+
+    [Fact]
+    public async Task ManyConcurrentAllocations_AcrossTwoStores_AreUnique()
+    {
+        var stores = new[] { NewStore(), NewStore() };
+        var tasks = Enumerable.Range(0, 40)
+            .Select(i => Task.Run(() => stores[i % 2].Next("global")))
+            .ToArray();
+
+        var values = await Task.WhenAll(tasks);
+
+        Assert.Equal(40, values.Distinct().Count());
+        Assert.Equal(Enumerable.Range(1, 40), values.OrderBy(v => v));
+    }
+
+    [Fact]
+    public void DamagedPrimary_DoesNotReplaceAnExistingCorruptionWitness()
+    {
+        var store = NewStore();
+        Assert.Equal(1, store.Next("global"));
+
+        var existingWitness = "a valuable earlier corruption report";
+        File.WriteAllText(CountersPath + ".corrupt", existingWitness);
+        File.WriteAllText(CountersPath, "{ damaged now");
+        var damaged = File.ReadAllText(CountersPath);
+
+        var restarted = NewStore();
+        restarted.EnsureLoaded();
+
+        Assert.Equal(CounterLoadState.DamagedPrimary, restarted.LoadState);
+        Assert.Equal(existingWitness, File.ReadAllText(CountersPath + ".corrupt"));
+        Assert.Equal(damaged, File.ReadAllText(CountersPath + ".corrupt-1"));
+        Assert.Contains("counters.json.corrupt-1", restarted.LoadDetail);
+    }
+
+    [Fact]
     public void Exhaustion_ThrowsInsteadOfRestartingTheSequence()
     {
         WriteDocument("{\"global\": " + (int.MaxValue - 1) + "}");

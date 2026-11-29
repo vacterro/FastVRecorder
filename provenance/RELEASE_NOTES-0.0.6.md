@@ -6,10 +6,28 @@ portable, self-contained win-x64 build; no installer and no external .NET runtim
 
 ## Highlights
 
+- **Receipt generations have an owner.** The previous generation is written only into a `.bak`
+  that is classified with the same `RecordingId` and `PartPath`, re-read through the acquired
+  write handle, and never replaced when it holds a newer revision. Foreign, malformed,
+  unreadable, linked and reparse-point backups keep every byte, and a backup that cannot be
+  written is reported as a durability warning instead of silently costing the last generation.
+- **A rename cannot outrun its own record.** A History rename creates an exclusive intent and
+  flushes it to disk before the file moves; if the intent cannot be created, the recording is not
+  moved and the refusal is shown. An unresolved, malformed or foreign intent is never replaced,
+  and completion deletes only the transaction record it created.
+- **Recovery proves it is looking at the same recording.** The intent carries the recording's size
+  and SHA-256 from before the move; the index is updated only when the destination still holds
+  those bytes. Legacy intents are accepted only when the destination predates the request, and an
+  ambiguous or inaccessible state keeps the intent instead of touching unrelated audio.
+- **Scratch files are deleted by identity.** Recovery temporaries, encoder temporaries, the
+  writability probe and `AtomicFile` temporaries capture their file-object identity at creation;
+  a replacement at the old name survives, and an identity that was never captured leaves an
+  identifiable residue instead of a guessed delete.
 - **History cannot be destroyed by a transient lock.** An unreadable `history.json` is preserved
-  (never treated as "no entries"); a damaged primary is kept as `history.json.corrupt` and never
-  rotated into a valid backup; a newer valid document from another process is merged path-by-path
-  so pins and notes survive; a newer malformed document refuses the stale write.
+  (never treated as "no entries"); a damaged primary is kept as `history.json.corrupt` (or the
+  first free numbered variant, never overwriting an earlier witness) and never rotated into a
+  valid backup; a newer valid document from another process is merged path-by-path so pins and
+  notes survive; a newer malformed document refuses the stale write.
 - **Startup refuses rather than run two writers.** If a writable portable folder's exclusive lease
   cannot be acquired, the app shows an explicit error and exits. A read-only portable folder runs
   as a genuinely non-mutating limited mode (settings, History, counters and journal stay in
@@ -24,6 +42,10 @@ portable, self-contained win-x64 build; no installer and no external .NET runtim
   package; checksums come from the verified archive member; the ledger is replaced atomically; a
   same-version archive with different bytes is never replaced; non-ASCII names are supported while
   PowerShell 5.1/7 reproducibility is preserved.
+- **Counters are serialized, not merely merged.** `JsonCounterStore.Next` holds a bounded OS
+  lock-file lease across the read-allocate-persist section, so two store instances cannot hand
+  out the same number; the file itself is still created with `CreateNew`, so existing audio is
+  never overwritten even when persistence is unavailable.
 - **Release truth:** 0.0.5 (`3e00337`, archive `B66394AB…`) does not contain the reliability
   commits; 0.0.6 is the first candidate that does. The T-14 release surface is complete: the
   repository carries genuine Estonian, Russian ded-style and Japanese README mirrors, and the
@@ -31,9 +53,10 @@ portable, self-contained win-x64 build; no installer and no external .NET runtim
 
 ## Verification
 
-- 315/315 xUnit tests (163 Core + 152 Integration), 0 failed, 0 skipped with `FVR_REQUIRE_MP3=1`,
-  17-20 s command wall time (13 s integration), 20 consecutive green runs.
-- Publish-safety suite: 161 passed, 0 failed, 0 skipped on Windows PowerShell 5.1.19041.
+- 354/354 xUnit tests (184 Core + 170 Integration), 0 failed, 0 skipped with `FVR_REQUIRE_MP3=1`;
+  integration duration 12-14 s, command wall time 21 s including build.
+- Publish-safety suite: 161 passed, 0 failed, 0 skipped on Windows PowerShell 5.1 and on
+  PowerShell 7.
 - Real hardware microphone acceptance: **MANUAL_NOT_VERIFIED in this cycle.** The build host
   exposed no capture endpoint (Core Audio `0x80070490`; its endpoint list holds output devices
   only), so the ATR2100x path could not be exercised. Historical non-zero capture on the T-21

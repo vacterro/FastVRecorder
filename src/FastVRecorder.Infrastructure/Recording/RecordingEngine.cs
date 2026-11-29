@@ -938,6 +938,7 @@ public sealed class RecordingEngine : IDisposable
             }
 
             string? temporaryPath = null;
+            FileIdentity? temporaryIdentity = null;
             string? encodedSha256;
             string? error;
             bool encoded;
@@ -969,7 +970,7 @@ public sealed class RecordingEngine : IDisposable
             else
             {
                 encoded = Mp3Encoder.TryEncodeToTemporary(wavPath, mp3Path, _mp3Kbps, _log,
-                    out temporaryPath, out encodedSha256, out error);
+                    out temporaryPath, out encodedSha256, out temporaryIdentity, out error);
             }
 
             try
@@ -1175,7 +1176,11 @@ public sealed class RecordingEngine : IDisposable
             }
             finally
             {
-                if (temporaryPath is not null) TryDeleteEncoderTemporary(temporaryPath, encodedSha256);
+                if (temporaryPath is not null &&
+                    !TryDeleteEncoderTemporary(temporaryPath, encodedSha256, temporaryIdentity))
+                {
+                    _log.Warn("A private encoder temporary could not be proven to be this transaction's output; it was preserved: " + temporaryPath);
+                }
             }
         }
 
@@ -1229,10 +1234,15 @@ public sealed class RecordingEngine : IDisposable
         metadata.CommittedAtUtc ??= DateTime.UtcNow;
         metadata.UpdatedAtUtc = DateTime.UtcNow;
 
-        if (!RecoverySidecar.TryWrite(segment.MetaPath, metadata, out var writeError))
+        if (!RecoverySidecar.TryWrite(segment.MetaPath, metadata, out var writeError, out var backupWarning))
         {
             NoteDurability("The recording sidecar could not be updated (" + writeError + "). The central journal was used for the transaction state.");
             return false;
+        }
+
+        if (backupWarning is not null)
+        {
+            NoteDurability("The recording sidecar was updated, but its previous generation was not kept: " + backupWarning);
         }
 
         return true;
@@ -1377,32 +1387,27 @@ public sealed class RecordingEngine : IDisposable
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { return 0; }
     }
 
-    private static bool TryDeleteFile(string path)
-    {
-        try
-        {
-            if (!File.Exists(path)) return true;
-            File.Delete(path);
-            return true;
-        }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
-        {
-            return false;
-        }
-    }
-
     /// <summary>
-    /// Removes a private encoder temporary. When its encoded identity is known the delete is
-    /// handle-bound, so a replacement at that name survives. Without an identity the file is the
-    /// unique GUID-named scratch file created by this call a moment ago, and only that name is
-    /// removed.
+    /// Removes a private encoder temporary by handle only. The encoded hash is the strongest
+    /// proof; when the encoder failed before one existed the object identity captured at creation
+    /// is used. Without either proof the file is preserved: an unproven delete is never attempted.
     /// </summary>
-    private static bool TryDeleteEncoderTemporary(string path, string? encodedSha256)
+    internal static bool TryDeleteEncoderTemporary(string path, string? encodedSha256, FileIdentity? identity)
     {
         if (!File.Exists(path)) return true;
-        if (string.IsNullOrWhiteSpace(encodedSha256)) return TryDeleteFile(path);
-        using var verified = VerifiedAudioFile.TryOpen(path, encodedSha256);
-        return verified is not null && verified.TryDelete();
+        if (!string.IsNullOrWhiteSpace(encodedSha256))
+        {
+            using var verified = VerifiedAudioFile.TryOpen(path, encodedSha256);
+            return verified is not null && verified.TryDelete();
+        }
+
+        if (identity is { } captured)
+        {
+            using var owned = OwnedFile.TryOpen(path, captured);
+            return owned is not null && owned.TryDelete();
+        }
+
+        return false;
     }
 
     /// <summary>
@@ -1548,8 +1553,13 @@ public sealed class RecordingEngine : IDisposable
         // between the rename and the next receipt update then still tells the next launch which
         // file is the committed audio, without guessing a collision suffix.
         string? sidecarError = null;
+        string? reserveWarning = null;
         var sidecarReserved = receiptConflict is null &&
-                              RecoverySidecar.TryWrite(target.MetaPath, metadata, out sidecarError);
+                              RecoverySidecar.TryWrite(target.MetaPath, metadata, out sidecarError, out reserveWarning);
+        if (reserveWarning is not null)
+        {
+            NoteDurability("The recording sidecar reserved the final path, but its previous generation was not kept: " + reserveWarning);
+        }
         if (!sidecarReserved)
         {
             sidecarError = receiptConflict ?? sidecarError;
@@ -1607,9 +1617,16 @@ public sealed class RecordingEngine : IDisposable
         metadata.CommittedAtUtc = DateTime.UtcNow;
         metadata.UpdatedAtUtc = DateTime.UtcNow;
 
-        if (receiptConflict is null && !RecoverySidecar.TryWrite(target.MetaPath, metadata, out sidecarError))
+        if (receiptConflict is null)
         {
-            NoteDurability("The recording sidecar could not be updated after the rename; the central journal keeps the exact committed path. " + sidecarError);
+            if (!RecoverySidecar.TryWrite(target.MetaPath, metadata, out sidecarError, out var publishWarning))
+            {
+                NoteDurability("The recording sidecar could not be updated after the rename; the central journal keeps the exact committed path. " + sidecarError);
+            }
+            else if (publishWarning is not null)
+            {
+                NoteDurability("The recording sidecar was updated after the rename, but its previous generation was not kept: " + publishWarning);
+            }
         }
 
         var journalPublished = _journal.Update(target.PartPath, e =>
@@ -1676,8 +1693,13 @@ public sealed class RecordingEngine : IDisposable
         // writable. A uniquely named claim beside the audio keeps the committed path recoverable
         // without overwriting the locked canonical receipt.
         fallbackPath = Path.Combine(target.Directory, target.BaseName + "-" + _recordingId[..8] + ".recovery.json");
-        if (RecoverySidecar.TryWrite(fallbackPath, metadata, out error))
+        if (RecoverySidecar.TryWrite(fallbackPath, metadata, out error, out var backupWarning))
         {
+            if (backupWarning is not null)
+            {
+                _log.Warn("The fallback recovery claim was updated without keeping its previous generation: " + backupWarning);
+            }
+
             _log.Warn("The canonical recovery sidecar was unavailable; wrote a fallback claim: " + fallbackPath);
             return true;
         }
@@ -2075,18 +2097,34 @@ public sealed class RecordingEngine : IDisposable
         Interlocked.Exchange(ref _levelScaled, 0);
     }
 
+    /// <summary>
+    /// Test seam: invoked with the writability probe path after the probe stream closed. AsyncLocal
+    /// so a test's hook flows into StartAsync's worker and cannot leak into a parallel test.
+    /// </summary>
+    internal static readonly AsyncLocal<Action<string>?> WritabilityProbeHook = new();
+
     private static void EnsureWritableFolder(string folder)
     {
         try
         {
             Directory.CreateDirectory(folder);
             var probe = Path.Combine(folder, $".fvr-write-{Environment.ProcessId}-{Guid.NewGuid():N}");
+            FileIdentity? identity;
             using (var stream = new FileStream(probe, FileMode.CreateNew, FileAccess.Write, FileShare.None, 1, FileOptions.None))
             {
                 stream.WriteByte(0);
+                identity = OwnedFile.TryGetIdentity(stream.SafeFileHandle);
             }
 
-            File.Delete(probe);
+            WritabilityProbeHook.Value?.Invoke(probe);
+
+            // The probe is deleted only through the identity captured while it was open. A
+            // replacement at the probe name is somebody else's file and is never removed.
+            if (identity is { } captured)
+            {
+                using var owned = OwnedFile.TryOpen(probe, captured);
+                owned?.TryDelete();
+            }
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {

@@ -393,6 +393,60 @@ public sealed class RecordingEngineTests : TempDirectoryTest
         Assert.Equal(3, Directory.GetFiles(harness.Folder, "*.wav").Length);
     }
 
+    // -------------------------------------------- WAVE E: writability probe ownership
+
+    [Fact]
+    public async Task WritabilityProbeReplacement_SurvivesStartAndRecording()
+    {
+        var harness = CreateHarness();
+        var replacement = new byte[] { 0x71, 0x72 };
+        string? probePath = null;
+        RecordingEngine.WritabilityProbeHook.Value = path =>
+        {
+            probePath = path;
+            File.Delete(path);
+            File.WriteAllBytes(path, replacement);
+        };
+
+        var completed = new TaskCompletionSource<RecordingCompletedEventArgs>(TaskCreationOptions.RunContinuationsAsynchronously);
+        harness.Engine.Completed += (_, e) => completed.TrySetResult(e);
+        try
+        {
+            using var engine = harness.Engine;
+            Assert.True(await engine.StartAsync());
+            await WaitUntil(() => engine.Elapsed >= TimeSpan.FromMilliseconds(80));
+            await engine.StopAsync();
+            var result = await completed.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            Assert.Equal(RecordingOutcome.Success, result.Outcome);
+        }
+        finally
+        {
+            RecordingEngine.WritabilityProbeHook.Value = null;
+        }
+
+        Assert.NotNull(probePath);
+        Assert.True(File.Exists(probePath));
+        Assert.Equal(replacement, File.ReadAllBytes(probePath!));
+    }
+
+    [Fact]
+    public async Task SuccessfulRecording_LeavesNoProbeOrEncoderResidue()
+    {
+        var harness = CreateHarness();
+        var completed = new TaskCompletionSource<RecordingCompletedEventArgs>(TaskCreationOptions.RunContinuationsAsynchronously);
+        harness.Engine.Completed += (_, e) => completed.TrySetResult(e);
+
+        using var engine = harness.Engine;
+        Assert.True(await engine.StartAsync());
+        await WaitUntil(() => engine.Elapsed >= TimeSpan.FromMilliseconds(80));
+        await engine.StopAsync();
+        var result = await completed.Task.WaitAsync(TimeSpan.FromSeconds(5));
+
+        Assert.Equal(RecordingOutcome.Success, result.Outcome);
+        Assert.Empty(Directory.GetFiles(harness.Folder, ".fvr-write-*"));
+        Assert.Empty(Directory.GetFiles(harness.Folder, "*.tmp-*"));
+    }
+
     private static async Task WaitUntil(Func<bool> condition, int timeoutMilliseconds = 5000)
     {
         var started = Environment.TickCount64;

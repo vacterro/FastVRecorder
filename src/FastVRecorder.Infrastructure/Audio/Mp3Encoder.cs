@@ -1,5 +1,6 @@
 using FastVRecorder.Core.Audio;
 using FastVRecorder.Core.Diagnostics;
+using FastVRecorder.Core.Files;
 using FastVRecorder.Core.Recovery;
 using NAudio.MediaFoundation;
 using NAudio.Wave;
@@ -109,10 +110,28 @@ public static class Mp3Encoder
         ILog log,
         out string? temporaryPath,
         out string? encodedSha256,
+        out string? error) =>
+        TryEncodeToTemporary(wavPath, destinationHint, bitrateKbps, log,
+            out temporaryPath, out encodedSha256, out _, out error);
+
+    /// <summary>
+    /// Same as <see cref="TryEncodeToTemporary(string, string, int, ILog, out string?, out string?, out string?)"/>
+    /// and also reports the identity of the scratch object it created, so a failed encode can be
+    /// cleaned up by handle even when no content hash was ever established.
+    /// </summary>
+    public static bool TryEncodeToTemporary(
+        string wavPath,
+        string destinationHint,
+        int bitrateKbps,
+        ILog log,
+        out string? temporaryPath,
+        out string? encodedSha256,
+        out FileIdentity? temporaryIdentity,
         out string? error)
     {
         temporaryPath = destinationHint + ".tmp-" + Guid.NewGuid().ToString("N") + ".mp3";
         encodedSha256 = null;
+        temporaryIdentity = null;
         error = null;
         try
         {
@@ -158,6 +177,25 @@ public static class Mp3Encoder
             log.Error($"MP3 encoding failed for {Path.GetFileName(wavPath)}", ex);
             error = ex.Message;
             return false;
+        }
+        finally
+        {
+            temporaryIdentity = TryReadIdentity(temporaryPath);
+        }
+    }
+
+    /// <summary>Identity of the scratch object, or null when it does not exist / cannot be opened.</summary>
+    private static FileIdentity? TryReadIdentity(string path)
+    {
+        try
+        {
+            using var stream = new FileStream(
+                path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete, 1, FileOptions.SequentialScan);
+            return OwnedFile.TryGetIdentity(stream.SafeFileHandle);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or NotSupportedException)
+        {
+            return null;
         }
     }
 

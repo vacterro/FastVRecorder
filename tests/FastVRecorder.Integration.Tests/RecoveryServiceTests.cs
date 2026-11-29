@@ -199,4 +199,83 @@ public sealed class RecoveryServiceTests : TempDirectoryTest
         Assert.Single(report.Failed);
         Assert.True(File.Exists(part));
     }
+
+    // ------------------------------------------------- WAVE E: scratch ownership
+
+    private (Harness Harness, string Part, RecoveryService Service) ScratchHarness()
+    {
+        var harness = CreateHarness();
+        var part = CreatePartial(harness.Folder, "2026-01-02_03-04-05", TargetFormat.Standard, 9600,
+            writeMetadata: true, out var metaPath, out var intendedPath);
+        harness.Journal.Add(new JournalEntry
+        {
+            PartPath = part,
+            MetaPath = metaPath,
+            FinalPath = intendedPath,
+            StartedUtc = DateTime.UtcNow,
+        });
+        var service = new RecoveryService(harness.Paths, harness.Journal, harness.History, NullLog.Instance, () => harness.Settings);
+        return (harness, part, service);
+    }
+
+    [Fact]
+    public void ReplacementAtTheScratchNameAfterPublication_IsPreserved()
+    {
+        var (harness, _, service) = ScratchHarness();
+        var replacement = new byte[] { 0x51, 0x52, 0x53 };
+        string? scratch = null;
+        service.ScratchCreatedHook = path => scratch = path;
+        service.OutputPublishedHook = _ =>
+        {
+            Assert.NotNull(scratch);
+            File.Delete(scratch!);
+            File.WriteAllBytes(scratch!, replacement);
+        };
+
+        var report = service.RecoverAll();
+
+        Assert.Single(report.Recovered);
+        Assert.NotNull(scratch);
+        Assert.True(File.Exists(scratch));
+        Assert.Equal(replacement, File.ReadAllBytes(scratch!));
+    }
+
+    [Fact]
+    public void ReplacementDuringFailureCleanup_IsPreserved()
+    {
+        var (harness, part, service) = ScratchHarness();
+        var replacement = new byte[] { 0x61, 0x62 };
+        string? scratch = null;
+        service.ScratchCreatedHook = path =>
+        {
+            scratch = path;
+            // The verification that follows cannot pass, and the object now at the scratch name
+            // is no longer the one this recovery created.
+            File.Delete(path);
+            File.WriteAllBytes(path, replacement);
+        };
+
+        var report = service.RecoverAll();
+
+        Assert.Empty(report.Recovered);
+        Assert.NotEmpty(report.Failed);
+        Assert.True(File.Exists(part));
+        Assert.NotNull(scratch);
+        Assert.Equal(replacement, File.ReadAllBytes(scratch!));
+    }
+
+    [Fact]
+    public void SuccessfulRecovery_LeavesNoScratchResidue()
+    {
+        var (harness, _, service) = ScratchHarness();
+        string? scratch = null;
+        service.ScratchCreatedHook = path => scratch = path;
+
+        var report = service.RecoverAll();
+
+        Assert.Single(report.Recovered);
+        Assert.NotNull(scratch);
+        Assert.False(File.Exists(scratch));
+        Assert.Empty(Directory.GetFiles(harness.Folder, "*.tmp-*"));
+    }
 }

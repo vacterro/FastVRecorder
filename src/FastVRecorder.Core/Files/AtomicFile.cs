@@ -11,17 +11,19 @@ public static class AtomicFile
         Directory.CreateDirectory(dir);
         var tmp = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
         var bytes = Encoding.UTF8.GetBytes(content);
+        FileIdentity? scratchIdentity = null;
         try
         {
             using (var fs = new FileStream(tmp, FileMode.CreateNew, FileAccess.Write, FileShare.None, 4096, FileOptions.WriteThrough))
             {
+                scratchIdentity = OwnedFile.TryGetIdentity(fs.SafeFileHandle);
                 fs.Write(bytes);
                 fs.Flush(flushToDisk: true);
             }
         }
         catch
         {
-            try { if (File.Exists(tmp)) File.Delete(tmp); } catch { }
+            TryDeleteScratch(tmp, scratchIdentity);
             throw;
         }
         try
@@ -44,7 +46,24 @@ public static class AtomicFile
         }
         finally
         {
-            try { if (File.Exists(tmp)) File.Delete(tmp); } catch { }
+            // Only the exact object this call created is removed; a replacement at the temporary
+            // name keeps its bytes, and an identity that was never captured is left in place.
+            TryDeleteScratch(tmp, scratchIdentity);
+        }
+    }
+
+    private static void TryDeleteScratch(string path, FileIdentity? identity)
+    {
+        if (identity is null) return;
+        try
+        {
+            using var owned = OwnedFile.TryOpen(path, identity);
+            owned?.TryDelete();
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or NotSupportedException)
+        {
+            // Best effort: an unremoved GUID-named scratch file is identifiable, while a
+            // pathname delete could destroy somebody else's replacement.
         }
     }
 

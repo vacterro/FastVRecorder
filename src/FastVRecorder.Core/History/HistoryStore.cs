@@ -113,6 +113,9 @@ public sealed class HistoryStore
 
     public string FilePath => _path;
 
+    /// <summary>True when the portable folder cannot be written; every save is refused.</summary>
+    public bool IsReadOnly => _readOnly;
+
     public string? LastSaveError { get; private set; }
 
     public HistoryLoadState LoadState { get; private set; } = HistoryLoadState.Missing;
@@ -167,15 +170,24 @@ public sealed class HistoryStore
                 }
 
                 // Readable but malformed. Preserve the bytes before any later write may replace
-                // them, and never rotate this document into the valid-backup slot.
-                PreserveCorrupt();
+                // them, and never rotate this document into the valid-backup slot. If the bytes
+                // cannot be copied aside, no write is allowed to destroy the only evidence.
+                var preserved = PreserveCorrupt();
                 _suppressBackupOnce = true;
+                if (preserved is null)
+                {
+                    CanSave = false;
+                }
+
                 if (backup.State == HistoryFileState.Readable && backup.Text is not null &&
                     TryParse(backup.Text) is { } fromBackup)
                 {
                     _entries = fromBackup;
                     LoadState = HistoryLoadState.RecoveredFromBackup;
-                    LoadDetail = "history.json is damaged; the previous valid index was restored from history.json.bak.";
+                    LoadDetail = "history.json is damaged; the previous valid index was restored from history.json.bak." +
+                                 (preserved is null
+                                     ? " The damaged file could not be copied aside; nothing will be overwritten until it is resolved."
+                                     : string.Empty);
                     return;
                 }
 
@@ -190,7 +202,10 @@ public sealed class HistoryStore
 
                 _entries = new List<HistoryEntry>();
                 LoadState = HistoryLoadState.DamagedPrimary;
-                LoadDetail = "history.json is damaged; the damaged file was kept as history.json.corrupt and the index starts empty.";
+                LoadDetail = preserved is not null
+                    ? "history.json is damaged; the damaged file was kept as " + System.IO.Path.GetFileName(preserved) +
+                      " and the index starts empty."
+                    : "history.json is damaged and its bytes could not be copied aside; nothing will be overwritten until the file is resolved.";
                 return;
             }
 
@@ -414,6 +429,20 @@ public sealed class HistoryStore
             }
 
             if (string.Equals(entry.Path, newPath, StringComparison.OrdinalIgnoreCase)) return true;
+
+            // A stale entry may already name the destination (for example after an interrupted
+            // rename whose index write landed twice). Keeping both would persist two paths for
+            // one recording, so the stale claim is dropped and the renamed entry keeps its own
+            // metadata.
+            var duplicates = _entries
+                .Where(e => !ReferenceEquals(e, entry) && string.Equals(e.Path, newPath, StringComparison.OrdinalIgnoreCase))
+                .ToList();
+            foreach (var duplicate in duplicates)
+            {
+                _entries.Remove(duplicate);
+                _dirty.Add(duplicate.Path);
+                _removed.Add(duplicate.Path);
+            }
 
             entry.Path = newPath.Trim();
             _dirty.Add(oldPath);
@@ -680,13 +709,31 @@ public sealed class HistoryStore
         }
     }
 
-    private void PreserveCorrupt()
+    /// <summary>
+    /// Keeps the damaged bytes without ever replacing an existing witness. The first free
+    /// <c>.corrupt</c> / <c>.corrupt-N</c> name is used; returns the name actually written, or null
+    /// when preservation failed.
+    /// </summary>
+    private string? PreserveCorrupt()
     {
         try
         {
-            if (File.Exists(_path)) File.Copy(_path, _path + ".corrupt", overwrite: true);
+            if (!File.Exists(_path)) return null;
+
+            var target = _path + ".corrupt";
+            for (var n = 1; n <= 1000 && (File.Exists(target) || Directory.Exists(target)); n++)
+            {
+                target = _path + ".corrupt-" + n;
+            }
+
+            if (File.Exists(target) || Directory.Exists(target)) return null;
+            File.Copy(_path, target, overwrite: false);
+            return target;
         }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return null;
+        }
     }
 
     private static string DescribeUnreadablePrimary(HistoryFileState state) => state switch

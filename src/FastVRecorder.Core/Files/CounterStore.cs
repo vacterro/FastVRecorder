@@ -54,12 +54,18 @@ public enum CounterLoadState
 /// Persistent counters stored as JSON next to the settings.
 ///
 /// Persistence contract (mirrors the HistoryStore and RecordingJournal rules):
-/// - A damaged primary is preserved as <c>.corrupt</c> and never rotated over a valid backup.
+/// - A damaged primary is preserved as <c>.corrupt</c> (or the first free numbered variant) and
+///   never rotated over a valid backup. When the damaged bytes cannot be copied aside, writes are
+///   refused instead of silently destroying the evidence.
 /// - An unreadable primary keeps the values from a readable backup in memory but refuses every
 ///   write until access returns, so a newer document is adopted instead of overwritten.
 /// - Every write re-reads the document and compares its SHA-256 with the bytes this store last
 ///   read or wrote. A different valid document is merged with <c>max</c> per key, so counters never
 ///   move backwards across processes; an unreadable or malformed one refuses the stale write.
+/// - The read-allocate-persist critical section is serialized across store instances and processes
+///   through a bounded OS lock-file lease. When the lease cannot be acquired inside the bounded
+///   wait, allocation continues in memory and persistence still merges external generations; the
+///   file itself is always created with <c>CreateNew</c>, so existing audio is never overwritten.
 /// - Increments survive a failed write in memory and are persisted by the next successful write.
 /// - Exhaustion throws instead of silently restarting at 1.
 /// </summary>
@@ -72,6 +78,13 @@ public sealed class JsonCounterStore : ICounterStore
     private string? _lastDiskTextHash;
     private bool _suppressBackupOnce;
     private bool _loaded;
+    private bool _preservationFailed;
+
+    /// <summary>
+    /// Test seam: runs after a value is reserved and before it is persisted. The counter lease is
+    /// held at this point, so a test can deterministically overlap two allocations.
+    /// </summary>
+    internal static readonly AsyncLocal<Action?> AllocationObservedHook = new();
 
     public JsonCounterStore(string path) : this(path, readOnly: false) { }
 
@@ -96,6 +109,10 @@ public sealed class JsonCounterStore : ICounterStore
 
     public int Next(string key)
     {
+        // The lease makes the read-allocate-persist section exclusive across instances and
+        // processes; without it two stores can both observe the same generation and hand out the
+        // same number. Acquisition is bounded so a wedged peer never blocks recording.
+        using var lease = TryAcquireCounterLease(out _);
         lock (_lock)
         {
             var values = LoadLocked();
@@ -111,6 +128,7 @@ public sealed class JsonCounterStore : ICounterStore
 
             values[key] = next + 1;
             Prune(values);
+            AllocationObservedHook.Value?.Invoke();
             PersistLocked(values);
             return next;
         }
@@ -126,6 +144,36 @@ public sealed class JsonCounterStore : ICounterStore
             if (next >= int.MaxValue) throw new CounterExhaustedException(key);
             return next;
         }
+    }
+
+    /// <summary>
+    /// Acquires the cross-instance allocation lease with a bounded wait. The lease file is stable
+    /// and reusable; this returns null when the directory is not writable or a peer holds it past
+    /// the bound, in which case allocation continues without claiming serialization.
+    /// </summary>
+    private LockFileLease? TryAcquireCounterLease(out string? error)
+    {
+        error = null;
+        if (_readOnly) return null;
+
+        var leasePath = _path + ".lock";
+        var deadline = Environment.TickCount64 + 2000;
+        do
+        {
+            var lease = LockFileLease.TryAcquire(leasePath, out var state, out var attemptError);
+            if (lease is not null) return lease;
+            if (state == LockFileLeaseState.Unavailable)
+            {
+                error = attemptError;
+                return null;
+            }
+
+            Thread.Sleep(10);
+        }
+        while (Environment.TickCount64 < deadline);
+
+        error = "The counter lease was held by another instance for longer than the bounded wait.";
+        return null;
     }
 
     /// <summary>
@@ -184,10 +232,21 @@ public sealed class JsonCounterStore : ICounterStore
             }
 
             // Readable but damaged: keep the bytes, and never rotate them into the backup slot.
-            PreserveCorrupt();
+            var preserved = PreserveCorrupt();
             _suppressBackupOnce = true;
             LoadState = CounterLoadState.DamagedPrimary;
-            LoadDetail = "counters.json is damaged; the damaged file was kept as counters.json.corrupt.";
+            if (preserved is null)
+            {
+                // Overwriting the damaged bytes would destroy the only evidence. Counters keep
+                // advancing in memory, but no document is written until the file is resolved.
+                _preservationFailed = true;
+                LoadDetail = "counters.json is damaged and its bytes could not be copied aside; no counter document will be overwritten until the file is resolved.";
+            }
+            else
+            {
+                LoadDetail = "counters.json is damaged; the damaged file was kept as " + Path.GetFileName(preserved) + ".";
+            }
+
             if (backup.State == CounterFileState.Readable && backup.Text is not null &&
                 TryParse(backup.Text) is { } fromBackup)
             {
@@ -242,6 +301,12 @@ public sealed class JsonCounterStore : ICounterStore
         if (_readOnly)
         {
             LastError = "The portable folder is read-only; counters are kept in memory.";
+            return;
+        }
+
+        if (_preservationFailed)
+        {
+            LastError = LoadDetail ?? "The damaged counter document could not be preserved; it was not overwritten.";
             return;
         }
 
@@ -333,15 +398,30 @@ public sealed class JsonCounterStore : ICounterStore
         }
     }
 
-    private void PreserveCorrupt()
+    /// <summary>
+    /// Keeps the damaged bytes without ever replacing an existing witness. The first free
+    /// <c>.corrupt</c> / <c>.corrupt-N</c> name is used; returns the name actually written, or null
+    /// when preservation failed.
+    /// </summary>
+    private string? PreserveCorrupt()
     {
         try
         {
-            if (File.Exists(_path)) File.Copy(_path, _path + ".corrupt", overwrite: true);
+            if (!File.Exists(_path)) return null;
+
+            var target = _path + ".corrupt";
+            for (var n = 1; n <= 1000 && (File.Exists(target) || Directory.Exists(target)); n++)
+            {
+                target = _path + ".corrupt-" + n;
+            }
+
+            if (File.Exists(target) || Directory.Exists(target)) return null;
+            File.Copy(_path, target, overwrite: false);
+            return target;
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
-            // Preserving is best effort; refusing to rotate the backup still protects the values.
+            return null;
         }
     }
 

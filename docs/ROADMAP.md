@@ -1,7 +1,7 @@
 # Roadmap
 
 0.0.6 is functionally complete: the captured handoff plus the reliability audits (SAIHANDOFF-3
-through SAIHANDOFF-8). Everything below is deliberately deferred, not accidentally missing.
+through SAIHANDOFF-9). Everything below is deliberately deferred, not accidentally missing.
 
 ## Completed in 0.0.6
 
@@ -10,16 +10,22 @@ through SAIHANDOFF-8). Everything below is deliberately deferred, not accidental
    merge-on-external-change, refuse-on-malformed.
 2. **Receipt ownership** — the recording name reserves its beside-the-audio receipt and its
    backup; a receipt is created only when the name is free and updated only for the same
-   transaction, through the handle that was classified.
+   transaction, through the handle that was classified. The previous generation is written only
+   into a backup that still belongs to the same transaction and is never downgraded.
 3. **Identity-bound destructive boundaries** — part files, encoder temporaries, recovered outputs
    and sidecars are deleted through file-object identity, so a pathname replacement keeps its
    bytes; a recovered output is verified through the handle that survived publication and is
    rechecked at its name before indexing.
 4. **Non-destructive startup probe** — exclusive, uniquely named, identity-cleaned.
 5. **Counter persistence contract** — damaged/unreadable documents preserved, external
-   generations merged before allocation, pending increments retained, exhaustion throws.
-6. **History rename transaction** — one-document index rewrite plus a roll-forward intent record.
-7. **Release truth** — `docs/RELEASE_EVIDENCE.json` records the product source subject, tag
+   generations merged before allocation, pending increments retained, exhaustion throws. The
+   read-allocate-persist section is serialized across store instances through a bounded lock-file
+   lease; without the lease, naming still uses `CreateNew`.
+6. **History rename transaction** — one-document index rewrite plus a durable, exclusive intent
+   record. A rename refuses to move the recording when the intent cannot be created, never
+   replaces an unresolved or malformed intent, records the recording's content identity before
+   the move, and recovery attaches metadata only to a destination it can prove is the original.
+7. **Release truth** — `provenance/RELEASE_EVIDENCE.json` records the product source subject, tag
    object, artifact and executable digests so the claim survives `release/` cleanup.
 
 ## Candidate next steps

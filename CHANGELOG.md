@@ -4,6 +4,38 @@ All notable changes to FastVRecorder are recorded here.
 
 ## 0.0.6 — transaction identity and receipt convergence (T-21)
 
+### Final correctness closure (SAIHANDOFF-9)
+- **A backup receipt is another transaction's evidence.** The previous receipt generation is now
+  written only into a `.bak` that is classified with the same `RecordingId` + `PartPath`, re-read
+  through the acquired write handle, and never replaced when it holds a newer revision. Foreign,
+  malformed, unreadable, linked and reparse-point backups keep every byte; a backup that cannot
+  be written is reported as a durability warning instead of silently costing the last generation.
+- **History rename is fail-closed.** `HistoryRenameCoordinator` creates the intent exclusively and
+  flushes it to disk before `File.Move`; when the intent cannot be created (locked, denied,
+  unwritable folder, read-only portable mode) the recording is not moved and the user sees the
+  refusal. A failed move retires only this transaction's intent, and the History entry keeps all
+  of its fields.
+- **One rename transaction slot.** A pending intent is reconciled before a new rename; an
+  unresolved, malformed or foreign intent is never overwritten. Completion re-reads the record
+  through the same handle used for deletion and refuses a replacement.
+- **Recovery proves object identity.** The intent records the recording's size and SHA-256 before
+  the move; recovery updates the index only when the destination still carries those bytes.
+  Legacy intents without identity evidence are accepted only when the destination predates the
+  request. Ambiguous or inaccessible states keep the intent and never rename, delete or index
+  unrelated audio.
+- **Scratch files are deleted by identity only.** The recovery temporary WAV, encoder temporaries
+  and the writability probe capture their file-object identity when created; a replacement at the
+  old name survives, and cleanup with no captured identity leaves an identifiable residue instead
+  of guessing. `AtomicFile` follows the same rule.
+- **Counter allocation is serialized across instances.** `JsonCounterStore.Next` holds a bounded
+  OS lock-file lease across the load-refresh-allocate-persist section; a deterministic overlap
+  test and a 40-way concurrent test prove no value is handed out twice. A damaged document is
+  copied to the first free `.corrupt` witness name and is never overwritten, for both counters
+  and History; when the bytes cannot be copied aside, writes are refused.
+- Verification: 354 xUnit tests (184 Core + 170 Integration), 0 failed, 0 skipped with
+  `FVR_REQUIRE_MP3=1`; publish safety 161 passed / 0 failed / 0 skipped on Windows PowerShell 5.1
+  and PowerShell 7.
+
 ### Ownership, counters and rename safety (SAIHANDOFF-8)
 - **A recording name now reserves its receipt too.** `FileNamer.Reserve` creates the `.wav.part`
   and the canonical `<name>.wav.recovery.json` with `CreateNew` in the same attempt, and never

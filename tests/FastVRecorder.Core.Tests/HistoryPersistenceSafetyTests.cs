@@ -55,6 +55,27 @@ public sealed class HistoryPersistenceSafetyTests : TempDirectoryTest
     }
 
     [Fact]
+    public void DamagedPrimary_DoesNotReplaceAnExistingCorruptionWitness()
+    {
+        var seeded = new HistoryStore(HistoryPath);
+        seeded.Load();
+        Assert.True(seeded.TryAdd(Entry(@"C:\rec\one.wav", new DateTime(2026, 1, 1), note: "kept")));
+
+        var existingWitness = "an earlier damaged index kept on purpose";
+        File.WriteAllText(HistoryPath + ".corrupt", existingWitness);
+        File.WriteAllText(HistoryPath, "not json either");
+        var damaged = File.ReadAllText(HistoryPath);
+
+        var store = new HistoryStore(HistoryPath);
+        store.Load();
+
+        Assert.Equal(HistoryLoadState.DamagedPrimary, store.LoadState);
+        Assert.Equal(existingWitness, File.ReadAllText(HistoryPath + ".corrupt"));
+        Assert.Equal(damaged, File.ReadAllText(HistoryPath + ".corrupt-1"));
+        Assert.Contains("history.json.corrupt-1", store.LoadDetail);
+    }
+
+    [Fact]
     public void DamagedPrimaryWithValidBackup_RestoresBackupAndNeverRotatesDamageIntoIt()
     {
         var seeded = new HistoryStore(HistoryPath);

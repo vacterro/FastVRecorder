@@ -1,3 +1,4 @@
+using System.Runtime.InteropServices;
 using System.Text;
 using System.Text.Json;
 using FastVRecorder.Core.Files;
@@ -261,4 +262,243 @@ public sealed class ReceiptOwnershipTests : TempDirectoryTest
         Assert.True(RecoverySidecar.TryDeleteByTransaction(path, "other-session", PartPath("other"), out _));
         Assert.False(File.Exists(path));
     }
+
+    // ---------------------------------------------------------- backup ownership
+
+    private static RecoveryMetadata Receipt(string partPath, string recordingId, long revision) => new()
+    {
+        RecordingId = recordingId,
+        BaseName = Path.GetFileNameWithoutExtension(partPath),
+        PartPath = partPath,
+        IntendedOutputPath = partPath.Replace(".part", string.Empty, StringComparison.OrdinalIgnoreCase),
+        State = JournalStates.Committing,
+        FinalPath = partPath.Replace(".part", ".wav", StringComparison.OrdinalIgnoreCase),
+        Revision = revision,
+    };
+
+    private void WriteOwnedPrimary(string path, RecoveryMetadata metadata)
+    {
+        Assert.True(RecoverySidecar.TryWrite(path, metadata, out var error), error);
+    }
+
+    [Fact]
+    public void ForeignValidBackup_IsPreservedWhenThePrimaryAdvances()
+    {
+        var path = SidecarPath();
+        var backup = path + ".bak";
+        WriteOwnedPrimary(path, Owned(PartPath()));
+
+        var foreign = Receipt(PartPath("other"), "other-session", revision: 9);
+        var foreignBytes = Encoding.UTF8.GetBytes(Json(foreign));
+        File.WriteAllBytes(backup, foreignBytes);
+
+        var metadata = Owned(PartPath());
+        metadata.Revision = 3;
+        Assert.True(RecoverySidecar.TryWrite(path, metadata, out var error, out var warning), error);
+
+        // The foreign backup is another transaction's durable receipt: byte-for-byte untouched.
+        Assert.Equal(foreignBytes, File.ReadAllBytes(backup));
+        Assert.False(string.IsNullOrWhiteSpace(warning));
+        Assert.Contains("preserved", warning);
+    }
+
+    [Fact]
+    public void BackupWithMatchingIdButDifferentPartPath_IsPreserved()
+    {
+        var path = SidecarPath();
+        var backup = path + ".bak";
+        WriteOwnedPrimary(path, Owned(PartPath()));
+
+        var sameIdDifferentPart = Owned(PartPath("different-part"));
+        var bytes = Encoding.UTF8.GetBytes(Json(sameIdDifferentPart));
+        File.WriteAllBytes(backup, bytes);
+
+        var metadata = Owned(PartPath());
+        metadata.Revision = 4;
+        Assert.True(RecoverySidecar.TryWrite(path, metadata, out var error, out var warning), error);
+
+        Assert.Equal(bytes, File.ReadAllBytes(backup));
+        Assert.False(string.IsNullOrWhiteSpace(warning));
+    }
+
+    [Fact]
+    public void BackupReplacedBetweenClassificationAndMutation_IsPreserved()
+    {
+        var path = SidecarPath();
+        var backup = path + ".bak";
+        var metadata = Owned(PartPath());
+        WriteOwnedPrimary(path, metadata);
+        metadata.Revision = 3;
+        WriteOwnedPrimary(path, metadata); // creates an owned backup generation
+
+        var replacementBytes = Encoding.UTF8.GetBytes("replacement that appeared in the mutation window\n");
+        RecoverySidecar.BeforeMutationHook = mutated =>
+        {
+            if (!string.Equals(mutated, backup, StringComparison.OrdinalIgnoreCase)) return;
+            File.Delete(backup);
+            File.WriteAllBytes(backup, replacementBytes);
+        };
+
+        try
+        {
+            metadata.Revision = 4;
+            Assert.True(RecoverySidecar.TryWrite(path, metadata, out var error, out var warning), error);
+            Assert.False(string.IsNullOrWhiteSpace(warning));
+        }
+        finally
+        {
+            RecoverySidecar.BeforeMutationHook = null;
+        }
+
+        Assert.Equal(replacementBytes, File.ReadAllBytes(backup));
+        // The primary still advanced: the replacement only occupies the backup slot.
+        Assert.Equal(4, RecoverySidecar.TryRead(path, out _)!.Revision);
+    }
+
+    [Fact]
+    public void MultiplyLinkedBackup_IsPreserved()
+    {
+        var path = SidecarPath();
+        var backup = path + ".bak";
+        var metadata = Owned(PartPath());
+        WriteOwnedPrimary(path, metadata);
+        metadata.Revision = 3;
+        WriteOwnedPrimary(path, metadata);
+
+        var before = File.ReadAllBytes(backup);
+        var link = Path.Combine(Root, "backup-hard-link");
+        Assert.True(CreateHardLink(link, backup, IntPtr.Zero));
+
+        metadata.Revision = 4;
+        Assert.True(RecoverySidecar.TryWrite(path, metadata, out var error, out var warning), error);
+
+        Assert.False(string.IsNullOrWhiteSpace(warning));
+        Assert.Equal(before, File.ReadAllBytes(backup));
+        Assert.Equal(before, File.ReadAllBytes(link));
+    }
+
+    [Fact]
+    public void ReparsePointBackup_IsPreserved()
+    {
+        var path = SidecarPath();
+        var backup = path + ".bak";
+        WriteOwnedPrimary(path, Owned(PartPath()));
+
+        var target = Path.Combine(Root, "unrelated-target");
+        Directory.CreateDirectory(target);
+        File.WriteAllText(Path.Combine(target, "keep.txt"), "keep");
+        Directory.CreateSymbolicLink(backup, target);
+
+        var metadata = Owned(PartPath());
+        metadata.Revision = 5;
+        Assert.True(RecoverySidecar.TryWrite(path, metadata, out var error, out var warning), error);
+
+        Assert.False(string.IsNullOrWhiteSpace(warning));
+        Assert.True(Directory.Exists(backup));
+        Assert.Equal("keep", File.ReadAllText(Path.Combine(target, "keep.txt")));
+    }
+
+    [Fact]
+    public void LockedBackup_PrimaryStillAdvancesAndReportsTheLostGeneration()
+    {
+        var path = SidecarPath();
+        var backup = path + ".bak";
+        var metadata = Owned(PartPath());
+        WriteOwnedPrimary(path, metadata);
+        metadata.Revision = 3;
+        WriteOwnedPrimary(path, metadata);
+        var before = File.ReadAllBytes(backup);
+
+        using (new FileStream(backup, FileMode.Open, FileAccess.ReadWrite, FileShare.None))
+        {
+            metadata.Revision = 4;
+            Assert.True(RecoverySidecar.TryWrite(path, metadata, out var error, out var warning), error);
+            Assert.False(string.IsNullOrWhiteSpace(warning));
+        }
+
+        Assert.Equal(before, File.ReadAllBytes(backup));
+        Assert.Equal(4, RecoverySidecar.TryRead(path, out _)!.Revision);
+    }
+
+    [Fact]
+    public void NewerBackupGeneration_IsNotDowngradedByAnOlderPrimary()
+    {
+        var path = SidecarPath();
+        var backup = path + ".bak";
+        var metadata = Owned(PartPath());
+        WriteOwnedPrimary(path, metadata);
+        metadata.Revision = 3;
+        WriteOwnedPrimary(path, metadata); // backup now holds revision 2
+
+        // A peer advanced the backup (or the primary was rolled back): the backup is the last
+        // durable generation and must keep its newer revision.
+        var newer = Owned(PartPath());
+        newer.Revision = 10;
+        File.WriteAllText(backup, Json(newer));
+
+        metadata.Revision = 4;
+        Assert.True(RecoverySidecar.TryWrite(path, metadata, out var error, out var warning), error);
+
+        Assert.False(string.IsNullOrWhiteSpace(warning));
+        Assert.Equal(10, RecoverySidecar.TryRead(backup, out _)!.Revision);
+    }
+
+    [Fact]
+    public void ForeignBackup_IsNotRetiredDuringCleanup()
+    {
+        var path = SidecarPath();
+        var backup = path + ".bak";
+        var metadata = Owned(PartPath());
+        WriteOwnedPrimary(path, metadata);
+
+        var foreign = Receipt(PartPath("other"), "other-session", revision: 2);
+        var foreignBytes = Encoding.UTF8.GetBytes(Json(foreign));
+        File.WriteAllBytes(backup, foreignBytes);
+
+        Assert.False(RecoverySidecar.TryDelete(path, metadata, out var error));
+        Assert.False(string.IsNullOrWhiteSpace(error));
+        Assert.False(File.Exists(path));
+        Assert.Equal(foreignBytes, File.ReadAllBytes(backup));
+    }
+
+    [Fact]
+    public void InterruptedPrimaryUpdate_DoesNotTouchAnUnavailableBackup()
+    {
+        var path = SidecarPath();
+        var backup = path + ".bak";
+        var metadata = Owned(PartPath());
+        WriteOwnedPrimary(path, metadata);
+        metadata.Revision = 3;
+        WriteOwnedPrimary(path, metadata);
+        var backupBefore = File.ReadAllBytes(backup);
+        var primaryBefore = File.ReadAllBytes(path);
+
+        // Make the primary refuse the mutation after it was classified as owned: the update stops
+        // before any backup or primary byte is written.
+        RecoverySidecar.BeforeMutationHook = mutated =>
+        {
+            if (string.Equals(mutated, path, StringComparison.OrdinalIgnoreCase))
+            {
+                File.SetAttributes(path, FileAttributes.ReadOnly);
+            }
+        };
+
+        try
+        {
+            metadata.Revision = 4;
+            Assert.False(RecoverySidecar.TryWrite(path, metadata, out var error));
+            Assert.False(string.IsNullOrWhiteSpace(error));
+        }
+        finally
+        {
+            RecoverySidecar.BeforeMutationHook = null;
+            File.SetAttributes(path, FileAttributes.Normal);
+        }
+
+        Assert.Equal(backupBefore, File.ReadAllBytes(backup));
+        Assert.Equal(primaryBefore, File.ReadAllBytes(path));
+    }
+
+    [DllImport("kernel32.dll", EntryPoint = "CreateHardLinkW", CharSet = CharSet.Unicode, SetLastError = true)]
+    private static extern bool CreateHardLink(string linkPath, string sourcePath, IntPtr securityAttributes);
 }

@@ -502,3 +502,34 @@ replaced.
 | A crash between the file move and the index write is recovered | Verified | `RenameJournal_RollsForwardACrashAfterTheFileMove`, `RenameJournal_DiscardsTheIntentWhenTheFileNeverMoved`, `RenameJournal_KeepsTheIntentWhenBothNamesExist`, `RenameJournal_LeavesAMalformedRecordAlone` |
 | Full suite | Verified | 315/315 xUnit (163 Core + 152 Integration), 0 failed, 0 skipped, `FVR_REQUIRE_MP3=1`; command wall time 17-20 s, integration duration 13 s; 20 consecutive green runs |
 | Publish safety | Verified | `scripts/Test-PublishSafety.ps1`: 161 passed, 0 failed, 0 skipped on Windows PowerShell 5.1.26100 and on PowerShell 7.7.0 |
+
+## 26. Final correctness closure (0.0.6 / SAIHANDOFF-9)
+
+Scope: the remaining evidenced correctness defects — cross-transaction backup receipt ownership,
+fail-closed History renames, rename-intent ownership and object identity, scratch ownership,
+counter serialization and corruption-witness preservation. This section supersedes the 315-test
+candidate in section 25 and the earlier 272/343-entry artifacts in sections 23-24; those rows
+remain the historical record of those tickets.
+
+| Requirement | Status | Evidence |
+|---|---|---|
+| A backup receipt is updated only for this transaction's generation | Verified | `WritePreviousGeneration` now probes the backup with the previous transaction metadata (`RecordingId` + `PartPath`), re-reads and reclassifies through the acquired write handle, and refuses foreign/malformed/unreadable/blocked backups. `ForeignValidBackup_IsPreservedWhenThePrimaryAdvances`, `BackupWithMatchingIdButDifferentPartPath_IsPreserved` |
+| A replacement in the backup mutation window is preserved | Verified | `BackupReplacedBetweenClassificationAndMutation_IsPreserved` (hook deletes and rewrites the backup after classification; the primary still advances and the replacement bytes survive) |
+| Links and locks on the backup are never followed or overwritten | Verified | `MultiplyLinkedBackup_IsPreserved`, `ReparsePointBackup_IsPreserved`, `LockedBackup_PrimaryStillAdvancesAndReportsTheLostGeneration` |
+| The last durable generation is never downgraded silently | Verified | `NewerBackupGeneration_IsNotDowngradedByAnOlderPrimary`; a failed backup write is surfaced through a new `warning` out-parameter and `RecordingEngine.NoteDurability` |
+| Foreign backups are not retired by cleanup | Verified | `ForeignBackup_IsNotRetiredDuringCleanup` (primary retired, foreign backup byte-for-byte intact) |
+| A rename refuses to move audio without a durable intent | Verified | `HistoryRenameCoordinator.Commit` creates the intent with `CreateNew`, flushes to disk, and only then calls `File.Move`. `Commit_WhenTheJournalIsUnreadable_RefusesToMove`, `Commit_WhenTheIntentCannotBeCreated_RefusesToMove`, `Commit_WhileHistoryIsReadOnly_RefusesWithoutMoving`, `Commit_DestinationCreatedAfterTheIntent_IsNotOverwritten` |
+| An unresolved or malformed intent is never replaced | Verified | `Commit_RefusesWhileAPendingIntentIsUnresolved`, `Commit_DoesNotReplaceAMalformedIntent`, `Commit_DoesNotReplaceAValidForeignIntent` |
+| The intent is retired only through its own object | Verified | `Commit_WhenCompleteFindsAReplacement_PreservesIt` (replacement survives and the committed rename is reported with a warning) |
+| Recovery proves the destination is the original recording | Verified | Content SHA-256 captured before the move and rechecked at the destination. `Recover_RefusesAnUnrelatedDestination`, `Recover_ReplacedDestinationIsNotAdopted`, `Commit_AfterReconcilingAPriorIntent_Succeeds`, `Recover_AfterTheIndexWasAlreadyUpdated_RetiresTheIntentIdempotently` |
+| Legacy intents remain recoverable without proving too much | Verified | `Recover_LegacyIntentAcceptsAMovedFile` (destination predates the request), `Recover_LegacyIntentRefusesALaterReplacement` (created after the request) |
+| Stale destination entries cannot duplicate the index | Verified | `HistoryStore.TryRename` drops a pre-existing entry at the destination; `Commit_RemovesAStaleDestinationEntry` |
+| Recovery scratch is deleted by identity, never by name | Verified | `RecoveryService` captures the scratch object identity when the file is created and deletes only through `OwnedFile`; `ReplacementAtTheScratchNameAfterPublication_IsPreserved`, `ReplacementDuringFailureCleanup_IsPreserved`, `SuccessfulRecovery_LeavesNoScratchResidue` |
+| Encoder temporaries and writability probes are identity-bound | Verified | `Mp3Encoder.TryEncodeToTemporary` returns the scratch identity; `RecordingEngine.TryDeleteEncoderTemporary` never falls back to a pathname delete. `EncoderScratchWithoutAHash_IsDeletedByIdentity`, `EncoderScratchWithoutAHash_KeepsAReplacement`, `EncoderScratchWithoutAnyIdentity_IsPreserved`, `WritabilityProbeReplacement_SurvivesStartAndRecording`, `SuccessfulRecording_LeavesNoProbeOrEncoderResidue` |
+| Atomic replacement cleanup is identity-bound | Verified | `AtomicFile` captures the temp identity at creation and deletes through it; `TryDeleteFile` and the pathname `RecoveryService.TryDelete` helper were removed after their call sites were confirmed unused |
+| Counter allocation is serialized across instances | Verified | `JsonCounterStore.Next` holds a bounded `LockFileLease` across load/refresh/allocate/persist. `OverlappingAllocationsInTwoInstances_AreSerialized` (deterministic overlap), `ManyConcurrentAllocations_AcrossTwoStores_AreUnique` (40 concurrent, distinct 1-40) |
+| A damage witness is never overwritten | Verified | `HistoryStore` and `JsonCounterStore` use the first free `.corrupt` / `.corrupt-N` name and refuse writes if the damaged bytes cannot be copied aside. `DamagedPrimary_DoesNotReplaceAnExistingCorruptionWitness` (history and counters) |
+| Full suite | Verified | 354/354 xUnit (184 Core + 170 Integration), 0 failed, 0 skipped, `FVR_REQUIRE_MP3=1`; integration duration 12-14 s, command wall time 21 s including build |
+| Publish safety | Verified | `scripts/Test-PublishSafety.ps1`: 161 passed, 0 failed, 0 skipped on Windows PowerShell 5.1 and PowerShell 7 |
+| Release evidence | Verified | Current machine-readable values are in `provenance/RELEASE_EVIDENCE.json`; superseded candidates are listed there with their own hashes and are not presented as current |
+
