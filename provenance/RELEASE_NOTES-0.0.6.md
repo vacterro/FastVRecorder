@@ -50,13 +50,13 @@ portable, self-contained win-x64 build; no installer and no external .NET runtim
 ## Artifact
 
 - File: `release/FastVRecorder-0.0.6-win-x64.zip`
-- Bytes: 68,970,324
-- SHA-256: `BE26CDBB298E6513FB8FBB00E25FF0F11A9DD67055C7C703EB8395A69439579E`
+- Bytes: 68,970,290
+- SHA-256: `66AD87D52CC8B42F39CF1E996123707AA249851EBA9184D8FFF3BE2F8709D376`
 - Extracted `FastVRecorder.exe`: SHA-256
-  `367224816F1B4163BC74B142C6654F3BBD72C5E80C020959F6FCB6E9F9269767`, product version
-  `0.0.6+15d16f1`, file version `0.0.6.0`, self-contained (included frameworks
+  `04A9DDF2EE2A6FF4253BF59675FDD84240DF1B8F730C9164B5D7054887C70F43`, product version
+  `0.0.6+2220370`, file version `0.0.6.0`, self-contained (included frameworks
   `Microsoft.NETCore.App 10.0.15`, `Microsoft.WindowsDesktop.App 10.0.15`).
-- Built from product commit `15d16f1` (annotated tag `v0.0.6` names that commit); the archive was
+- Built from product commit `2220370` (annotated tag `v0.0.6` names that commit); the archive was
   produced by Windows PowerShell 5.1 through `scripts/Publish.ps1` and
   `scripts/Package.ps1 -RebuildCandidate`, which re-opened the archive and verified every entry
   against `publish-manifest.json`. Machine-verifiable provenance is tracked at

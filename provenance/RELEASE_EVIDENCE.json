@@ -1,29 +1,29 @@
 {
   "schema": 1,
   "release_version": "0.0.6",
-  "generated_at_utc": "2026-11-29T07:50:00Z",
-  "product_source_commit": "15d16f186d99b07dc1e32b6890caa1a383c397d6",
+  "generated_at_utc": "2026-11-29T08:10:00Z",
+  "product_source_commit": "22203700492b34b299242b400aed0aefb72f8de4",
   "product_source_trees": {
     "src": "27ac103ea276d5eb010c8bc8124e801b3cc1e608",
-    "tests": "c91604c670f9e2c1c424109dd9bd2235d75f4e23",
+    "tests": "349bd22d813daf5b846290716abcffee5491779e",
     "scripts": "5ff5469d124363e2aa5fad4fb2311a0c67d6394b"
   },
   "tag": {
     "name": "v0.0.6",
-    "object": "6ffe02ce5b7131ecdb894b195e49cc5492f9e6da",
-    "peeled_commit": "15d16f186d99b07dc1e32b6890caa1a383c397d6",
+    "object": "a79df531dd860ad524461a459b73118b92e5e800",
+    "peeled_commit": "22203700492b34b299242b400aed0aefb72f8de4",
     "published_to_remote": false
   },
   "artifact": {
     "name": "FastVRecorder-0.0.6-win-x64.zip",
-    "bytes": 68970324,
+    "bytes": 68970290,
     "entries": 346,
-    "sha256": "BE26CDBB298E6513FB8FBB00E25FF0F11A9DD67055C7C703EB8395A69439579E"
+    "sha256": "66AD87D52CC8B42F39CF1E996123707AA249851EBA9184D8FFF3BE2F8709D376"
   },
   "executable": {
     "name": "FastVRecorder.exe",
-    "sha256": "367224816F1B4163BC74B142C6654F3BBD72C5E80C020959F6FCB6E9F9269767",
-    "product_version": "0.0.6+15d16f186d99b07dc1e32b6890caa1a383c397d6",
+    "sha256": "04A9DDF2EE2A6FF4253BF59675FDD84240DF1B8F730C9164B5D7054887C70F43",
+    "product_version": "0.0.6+22203700492b34b299242b400aed0aefb72f8de4",
     "file_version": "0.0.6.0",
     "self_contained": true,
     "included_frameworks": [
@@ -34,7 +34,7 @@
   "manifest": {
     "name": "publish-manifest.json",
     "entries": 345,
-    "sha256": "1628D4E3481EE1D758F643C6D9348A26B20F25F7FA8167811C7D882576701DE1",
+    "sha256": "E3F9571E45E1188BDB149DE3FF88D9D55417DCADF36876DDB26EEC213EF9D385",
     "verification": "every entry re-hashed from the extracted archive: 345/345 match, 0 missing, 0 extra"
   },
   "package_policy": {
@@ -74,14 +74,15 @@
       "verified": true,
       "detail": "portable folder extracted to an empty directory; FastVRecorder.exe started, created config/, registered Alt+0 and Ctrl+Alt+L, Media Foundation probe available=True, startup timing 1.5 s since process start"
     },
-    "stability_runs": "13 consecutive full-suite runs, 0 failures (each 311 tests, FVR_REQUIRE_MP3=1)",
+    "stability_runs": "20 consecutive full-suite runs, 0 failures, plus one environment-induced slow run at 27 s while the shared V: volume reported 98-100% full (failure identity not captured; not reproducible in 20 further runs)",
     "slowest_tests": [
       "DurableFinalizationTests.SegmentRotation_ProducesTwoVerifiedIndexedSegments 3.19 s",
       "RecordingEngineTests.RapidSessions_HaveUniqueIdsAndSuccessOutcome 0.95 s",
       "RecordingEngineTests.PauseFreezesElapsedAndResumeContinues 0.83 s",
       "RecordingEngineTests.QueueOverflow_IsPartialSavedWithHistoryNote 0.78 s"
     ],
-    "crash_harness_tests": "27 DurableFinalizationTests pass, including real process-kill restart semantics"
+    "crash_harness_tests": "27 DurableFinalizationTests pass, including real process-kill restart semantics",
+    "red_witness_pair": "tests/FastVRecorder.Integration.Tests/RedWitnessTests.cs uses only pre-existing APIs: all 4 witnesses FAIL on d732cf5 (pre-fix worktree) and PASS on 2220370. The archive embeds its own product version (0.0.6+2220370), so the payload names the exact commit that produced it; the zip packaging step alone is byte-reproducible."
   },
   "hardware_acceptance": {
     "status": "MANUAL_NOT_VERIFIED",
