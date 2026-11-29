@@ -1,8 +1,8 @@
 {
   "schema": 1,
   "release_version": "0.0.6",
-  "generated_at_utc": "2026-11-29T08:10:00Z",
-  "product_source_commit": "22203700492b34b299242b400aed0aefb72f8de4",
+  "generated_at_utc": "2026-11-29T08:15:00Z",
+  "product_source_commit": "269a0d44bd80461c45aaef4086298c8725ef14eb",
   "product_source_trees": {
     "src": "27ac103ea276d5eb010c8bc8124e801b3cc1e608",
     "tests": "349bd22d813daf5b846290716abcffee5491779e",
@@ -10,20 +10,20 @@
   },
   "tag": {
     "name": "v0.0.6",
-    "object": "a79df531dd860ad524461a459b73118b92e5e800",
-    "peeled_commit": "22203700492b34b299242b400aed0aefb72f8de4",
+    "object": "323c0c62c857faa11bc92a9643d9036c9edff426",
+    "peeled_commit": "269a0d44bd80461c45aaef4086298c8725ef14eb",
     "published_to_remote": false
   },
   "artifact": {
     "name": "FastVRecorder-0.0.6-win-x64.zip",
-    "bytes": 68970290,
+    "bytes": 68970450,
     "entries": 346,
-    "sha256": "66AD87D52CC8B42F39CF1E996123707AA249851EBA9184D8FFF3BE2F8709D376"
+    "sha256": "212328DAD46BC1B51563455679EF2CBB134C66C358A86068EA404122D6C0E90D"
   },
   "executable": {
     "name": "FastVRecorder.exe",
-    "sha256": "04A9DDF2EE2A6FF4253BF59675FDD84240DF1B8F730C9164B5D7054887C70F43",
-    "product_version": "0.0.6+22203700492b34b299242b400aed0aefb72f8de4",
+    "sha256": "AE5010C06429F6BD3AB7B0D584C41E196E227553DF8923F5D8759AA90ECC151E",
+    "product_version": "0.0.6+269a0d44bd80461c45aaef4086298c8725ef14eb",
     "file_version": "0.0.6.0",
     "self_contained": true,
     "included_frameworks": [
@@ -34,8 +34,8 @@
   "manifest": {
     "name": "publish-manifest.json",
     "entries": 345,
-    "sha256": "E3F9571E45E1188BDB149DE3FF88D9D55417DCADF36876DDB26EEC213EF9D385",
-    "verification": "every entry re-hashed from the extracted archive: 345/345 match, 0 missing, 0 extra"
+    "sha256": "8C127CCDAF26A3F0DDD2B8F0F5532E2B95088999D04C39F9285DD65B62E831B7",
+    "verification": "every entry re-hashed from the extracted archive: 345/345 match, 0 missing, 0 extra, no runtime data"
   },
   "package_policy": {
     "runtime_data_present": false,
@@ -54,16 +54,17 @@
       "README.ee.md",
       "README.ded.md",
       "README.ja.md"
-    ]
+    ],
+    "readme_version_markers": "exactly one **v0.0.6** marker in README.md, README.ee.md, README.ded.md and README.ja.md; VERSION is 0.0.6"
   },
   "verification": {
-    "xunit_tests": 311,
+    "xunit_tests": 315,
     "xunit_core": 163,
-    "xunit_integration": 148,
+    "xunit_integration": 152,
     "xunit_failed": 0,
     "xunit_skipped": 0,
     "xunit_conditional_early_returns": 0,
-    "xunit_wall_time_seconds": 16.0,
+    "xunit_wall_time_seconds": 20.0,
     "xunit_integration_duration_seconds": 13,
     "mp3_required_env": "FVR_REQUIRE_MP3=1",
     "mp3_execution_status": "real Media Foundation path executed (probe available=True, encoder tests pass with the requirement enforced)",
