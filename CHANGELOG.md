@@ -2,6 +2,16 @@
 
 All notable changes to FastVRecorder are recorded here.
 
+## 0.0.7 — single-file portable executable
+
+- The Windows portable build is now one self-contained `FastVRecorder.exe` that bundles the .NET
+  runtime, native libraries, cue sounds, tray/window icons, themes and language packs. Only the
+  documentation and screenshots remain as loose files; settings, History and recordings stay next
+  to the executable and remain user-editable.
+- A missing loose `media/`, `themes/` or `languages/` folder no longer disables cues, themes or
+  language overrides: the application falls back to the defaults embedded in the executable.
+  Existing user overrides still take priority.
+
 ## 0.0.6 — transaction identity and receipt convergence (T-21)
 
 ### Final bounded correctness closure (SAIHANDOFF-10)

@@ -196,7 +196,7 @@ public partial class App : Application
         foreach (var problem in LanguagePacks.LoadProblems) _log.Warn("Language: " + problem);
         loc.SetLanguage(_settings.Appearance.Language, CultureInfo.CurrentUICulture.TwoLetterISOLanguageName);
 
-        var catalog = ThemeCatalog.Load(Array.Empty<(string, string)>(), _paths.ThemesDir);
+        var catalog = ThemeCatalog.Load(ThemeCatalog.EmbeddedThemes(), _paths.ThemesDir);
         foreach (var problem in catalog.Problems) _log.Warn("Theme: " + problem);
         var theme = new ThemeService(catalog);
         theme.Apply(_settings.Appearance.Theme);

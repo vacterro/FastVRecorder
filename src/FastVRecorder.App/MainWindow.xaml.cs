@@ -78,6 +78,19 @@ public partial class MainWindow : Window
             {
                 Icon = new BitmapImage(new Uri(png, UriKind.Absolute));
             }
+            else
+            {
+                using var stream = typeof(MainWindow).Assembly.GetManifestResourceStream("FastVRecorder.App.Assets.media.favicon.png");
+                if (stream is not null)
+                {
+                    var image = new BitmapImage();
+                    image.BeginInit();
+                    image.CacheOption = BitmapCacheOption.OnLoad;
+                    image.StreamSource = stream;
+                    image.EndInit();
+                    Icon = image;
+                }
+            }
         }
         catch (Exception ex)
         {

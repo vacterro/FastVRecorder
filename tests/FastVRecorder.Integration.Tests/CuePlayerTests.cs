@@ -40,6 +40,18 @@ public sealed class CuePlayerTests : TempDirectoryTest
     }
 
     [Fact]
+    public void MissingCue_FallsBackToEmbeddedDefault()
+    {
+        var media = Path.Combine(Root, "media");
+        Directory.CreateDirectory(media);
+        using var player = new CuePlayer(media, NullLog.Instance);
+
+        player.Play(CuePlayer.StartCue, 20);
+        Thread.Sleep(100);
+        player.Stop();
+    }
+
+    [Fact]
     public void ZeroVolume_IsANoOp()
     {
         var media = Path.Combine(Root, "media");

@@ -248,8 +248,11 @@ try {
         foreach ($file in Get-ChildItem -LiteralPath $sourcePath -File -Recurse -Force) {
             $relative = Get-PackageRelativePath -Base $sourcePath -Path $file.FullName
             if ($fileSet.Contains($relative)) { continue }
+            # Asset folders are user-overridable; publish keeps them outside the manifest so a
+            # local edit cannot be mistaken for a shipped default.
             if ($relative -match '^(\.fvr-update|\.publish-staging)(\\|/|$)' -or
-                $relative -match '^(config|Recordings|logs)(\\|/|$)' -or
+                $relative -match '^(config|Recordings|logs|themes|languages)(\\|/|$)' -or
+                $relative -match '^media\\(?!screenshots\\)' -or
                 $relative -match '(\.part|\.recovered|\.unrecoverable\.json|\.tmp-|\.lock)$') {
                 continue
             }

@@ -1,3 +1,4 @@
+using System.Reflection;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 
@@ -117,6 +118,21 @@ public sealed class ThemeCatalog
 
     public IReadOnlyList<ThemeDefinition> Themes => _themes;
     public IReadOnlyList<string> Problems => _problems;
+
+    /// <summary>Built-in theme JSON embedded in the Core assembly; portable files remain overrides.</summary>
+    public static IEnumerable<(string Name, string Json)> EmbeddedThemes()
+    {
+        var assembly = typeof(ThemeCatalog).Assembly;
+        foreach (var name in assembly.GetManifestResourceNames()
+                     .Where(n => n.StartsWith("FastVRecorder.Core.Themes.", StringComparison.Ordinal))
+                     .OrderBy(n => n, StringComparer.OrdinalIgnoreCase))
+        {
+            using var stream = assembly.GetManifestResourceStream(name);
+            if (stream is null) continue;
+            using var reader = new StreamReader(stream);
+            yield return (name["FastVRecorder.Core.Themes.".Length..], reader.ReadToEnd());
+        }
+    }
 
     /// <param name="embedded">(name, json) pairs shipped inside the executable.</param>
     /// <param name="portableDirectory">Optional folder with user/override themes (*.json).</param>

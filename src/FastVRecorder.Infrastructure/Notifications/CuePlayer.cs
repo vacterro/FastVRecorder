@@ -1,3 +1,4 @@
+using System.Reflection;
 using FastVRecorder.Core.Diagnostics;
 using FastVRecorder.Infrastructure.Audio;
 using NAudio.CoreAudioApi;
@@ -38,30 +39,48 @@ public sealed class CuePlayer : IDisposable
     {
         if (_disposed || volumePercent <= 0) return;
         var path = Path.Combine(_mediaDir, cue + ".wav");
-        if (!File.Exists(path))
+        Stream? defaultStream = null;
+        string source;
+        if (File.Exists(path))
         {
-            if (_missingWarned.Add(cue))
+            source = path;
+        }
+        else
+        {
+            var resource = "FastVRecorder.Infrastructure.Assets.media." + cue + ".wav";
+            defaultStream = typeof(CuePlayer).Assembly.GetManifestResourceStream(resource);
+            if (defaultStream is null)
             {
-                _log.Warn($"Notification sound '{cue}.wav' is missing; notifications for it are disabled.");
+                if (_missingWarned.Add(cue))
+                {
+                    _log.Warn($"Notification sound '{cue}.wav' is missing; notifications for it are disabled.");
+                }
+
+                return;
             }
 
-            return;
+            source = "embedded " + cue + ".wav";
         }
 
         var volume = Math.Clamp(volumePercent / 100f, 0f, 1f);
         lock (_sync)
         {
             StopLocked();
-            if (_devices is not null && TryStartWasapi(path, volume, outputDeviceId))
+            if (_devices is not null && TryStartWasapi(path, defaultStream, volume, outputDeviceId, source))
             {
                 return;
             }
 
-            StartWaveOut(path, volume);
+            StartWaveOut(path, defaultStream, volume, source);
         }
     }
 
-    private bool TryStartWasapi(string path, float volume, string? outputDeviceId)
+    private static AudioFileReader OpenReader(string path, Stream? defaultStream)
+    {
+        return defaultStream is null ? new AudioFileReader(path) : new AudioFileReader(defaultStream);
+    }
+
+    private bool TryStartWasapi(string path, Stream? defaultStream, float volume, string? outputDeviceId, string source)
     {
         try
         {
@@ -69,7 +88,8 @@ public sealed class CuePlayer : IDisposable
             var builder = new WasapiPlayerBuilder().WithSharedMode().WithEventSync().WithLatency(100);
             if (_device is not null) builder = builder.WithDevice(_device);
             var player = builder.Build();
-            var reader = new AudioFileReader(path) { Volume = volume };
+            var reader = OpenReader(path, defaultStream);
+            reader.Volume = volume;
             player.Init(reader);
             player.PlaybackStopped += (_, e) =>
             {
@@ -89,7 +109,8 @@ public sealed class CuePlayer : IDisposable
             _reader = reader;
             _wasapi = player;
             player.Play();
-            _log.Info($"Notification '{Path.GetFileNameWithoutExtension(path)}' -> WASAPI output '{_device?.FriendlyName ?? "system default"}'.");
+            var deviceName = _device?.FriendlyName ?? "system default";
+            _log.Info($"Notification '{source}' -> WASAPI output '{deviceName}'.");
             return true;
         }
         catch (Exception ex)
@@ -100,11 +121,12 @@ public sealed class CuePlayer : IDisposable
         }
     }
 
-    private void StartWaveOut(string path, float volume)
+    private void StartWaveOut(string path, Stream? defaultStream, float volume, string source)
     {
         try
         {
-            var reader = new AudioFileReader(path) { Volume = volume };
+            var reader = OpenReader(path, defaultStream);
+            reader.Volume = volume;
             var output = new WaveOut();
             output.PlaybackStopped += (_, e) =>
             {
@@ -125,7 +147,7 @@ public sealed class CuePlayer : IDisposable
             _reader = reader;
             _waveOut = output;
             output.Play();
-            _log.Info($"Notification '{Path.GetFileNameWithoutExtension(path)}' -> WaveOut default output.");
+            _log.Info($"Notification '{source}' -> WaveOut default output.");
         }
         catch (Exception ex)
         {

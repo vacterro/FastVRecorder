@@ -66,6 +66,17 @@ public sealed class ThemeTests
     }
 
     [Fact]
+    public void EmbeddedThemes_ContainEveryShippedTheme()
+    {
+        var names = ThemeCatalog.EmbeddedThemes().Select(t => t.Name).ToList();
+
+        Assert.Equal(16, names.Count);
+        Assert.Contains("goldendefault.json", names);
+        Assert.All(ThemeCatalog.EmbeddedThemes(), pair =>
+            Assert.True(ThemeDefinition.TryParse(pair.Json, pair.Name, out _, out var error), error));
+    }
+
+    [Fact]
     public void Catalog_ReportsBrokenThemesWithoutFailing()
     {
         var catalog = ThemeCatalog.Load(new[] { ("broken.json", "{ nope") }, null);

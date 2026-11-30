@@ -159,5 +159,14 @@
       "status": "same src/tests code, superseded only by the shipped CHANGELOG revision 401c76b; never published"
     }
   ],
-  "provenance_note": "Metadata-only commits may follow this product build. Product source identity is the src/tests/scripts tree set above: a later commit that leaves those trees unchanged builds the same product code. The artifact was produced by scripts/Publish.ps1 (self-contained win-x64) and scripts/Package.ps1 -RebuildCandidate, which re-opens the archive and verifies every entry against publish-manifest.json. The changelog shipped inside the archive is the 401c76b revision."
+  "provenance_note": "Metadata-only commits may follow this product build. Product source identity is the src/tests/scripts tree set above: a later commit that leaves those trees unchanged builds the same product code. The artifact was produced by scripts/Publish.ps1 (self-contained win-x64) and scripts/Package.ps1 -RebuildCandidate, which re-opens the archive and verifies every entry against publish-manifest.json. The changelog shipped inside the archive is the 401c76b revision.",
+  "candidate": {
+    "version": "0.0.7",
+    "zip": "release/FastVRecorder-0.0.7-win-x64.zip",
+    "zip_sha256": "ADBA31F440600C651832EA4AD62E38F1BF23B12D09D46EA32A2C2D5DB3FF92A2",
+    "exe_sha256": "97E5103F3C418F21830137C646CAC218B77741647A4685237118E17A99046770",
+    "entries": 31,
+    "single_file": true,
+    "published_to_remote": false
+  }
 }

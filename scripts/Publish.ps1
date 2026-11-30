@@ -32,7 +32,10 @@ try {
         -c Release `
         -r $Runtime `
         --self-contained true `
-        -p:PublishSingleFile=false `
+        -p:PublishSingleFile=true `
+        -p:IncludeAllContentForSelfExtract=true `
+        -p:IncludeNativeLibrariesForSelfExtract=true `
+        -p:EnableCompressionInSingleFile=true `
         -p:PublishTrimmed=false `
         -p:DebugType=None `
         -p:DebugSymbols=false `
@@ -80,7 +83,9 @@ try {
         }
     }
 
-    foreach ($required in @('FastVRecorder.exe', 'FastVRecorder.Core.dll', 'media\start.wav', 'media\screenshots\recorder.png', 'languages\en.json', 'themes\goldendefault.json', 'docs\USER_GUIDE.md', 'THIRD-PARTY-NOTICES.md', 'LICENSE.txt', 'ThirdPartyNotices.txt')) {
+    # media/*.wav, languages/*.json and themes/*.json are embedded in the single-file executable;
+    # only the screenshot asset and the redistributable documentation remain loose files.
+    foreach ($required in @('FastVRecorder.exe', 'media\screenshots\recorder.png', 'docs\USER_GUIDE.md', 'THIRD-PARTY-NOTICES.md', 'LICENSE.txt', 'ThirdPartyNotices.txt')) {
         if (-not (Test-Path -LiteralPath (Join-Path $staging $required))) {
             throw "Staging validation failed: missing $required."
         }

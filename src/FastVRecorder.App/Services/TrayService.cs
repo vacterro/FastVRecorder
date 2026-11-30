@@ -1,4 +1,5 @@
 using System.IO;
+using System.Reflection;
 using Drawing = System.Drawing;
 using Forms = System.Windows.Forms;
 
@@ -98,6 +99,23 @@ public sealed class TrayService : IDisposable
                     _icons[state] = icon;
                     return icon;
                 }
+            }
+            catch (Exception)
+            {
+                // Fall through to the next candidate.
+            }
+        }
+
+        var assembly = typeof(TrayService).Assembly;
+        foreach (var name in new[] { $"FastVRecorder.App.Assets.media.tray-{state}.ico", "FastVRecorder.App.Assets.media.favicon.ico" })
+        {
+            try
+            {
+                using var stream = assembly.GetManifestResourceStream(name);
+                if (stream is null) continue;
+                var icon = new Drawing.Icon(stream);
+                _icons[state] = icon;
+                return icon;
             }
             catch (Exception)
             {

@@ -12,6 +12,12 @@
   </ItemGroup>
 
   <ItemGroup>
+    <EmbeddedResource Include="..\..\media\start.wav" LogicalName="FastVRecorder.Infrastructure.Assets.media.start.wav" />
+    <EmbeddedResource Include="..\..\media\done.wav" LogicalName="FastVRecorder.Infrastructure.Assets.media.done.wav" />
+    <EmbeddedResource Include="..\..\media\error.wav" LogicalName="FastVRecorder.Infrastructure.Assets.media.error.wav" />
+  </ItemGroup>
+
+  <ItemGroup>
     <ProjectReference Include="..\FastVRecorder.Core\FastVRecorder.Core.csproj" />
   </ItemGroup>
 

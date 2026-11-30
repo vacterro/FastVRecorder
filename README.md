@@ -15,7 +15,7 @@
   <p><a href="https://github.com/vacterro/FastVRecorder/releases"><strong>Releases</strong></a> · <a href="#quick-start">Quick start</a> · <a href="docs/USER_GUIDE.md">User guide</a> · <a href="CHANGELOG.md">Changelog</a></p>
 </div>
 
-**v0.0.6** — [Changelog](CHANGELOG.md)
+**v0.0.7** — [Changelog](CHANGELOG.md)
 
 **English** · [Eesti](README.ee.md) · [Русский](README.ded.md) · [日本語](README.ja.md)
 

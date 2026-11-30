@@ -1,6 +1,6 @@
 # FastVRecorder
 
-**v0.0.6** — [変更履歴](CHANGELOG.md)
+**v0.0.7** — [変更履歴](CHANGELOG.md)
 
 [English](README.md) · [Eesti](README.ee.md) · [Русский](README.ded.md) · **日本語**
 

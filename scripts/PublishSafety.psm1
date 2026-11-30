@@ -1,7 +1,7 @@
 Set-StrictMode -Version 3.0
 
 $script:ProtectedTopLevel = @('config', 'Recordings')
-$script:PreservedAssetDirs = @('media', 'themes', 'languages')
+$script:PreservedAssetDirs = @('media', 'themes', 'languages', 'docs')
 $script:ForbiddenTargetSegments = @('src', 'tests', '.git', '.saipen')
 $script:TransactionDirName = '.fvr-update'
 $script:StagingMarkerName = '.fvr-staging.json'
