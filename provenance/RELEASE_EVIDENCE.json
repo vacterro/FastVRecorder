@@ -14,7 +14,11 @@
     "name": "v0.0.6",
     "object": "3312f1a21f9456071ffd44e11e5d549fc6884877",
     "peeled_commit": "401c76b1b4417f7a50a889b6bd83515b0eb59dd8",
-    "published_to_remote": false
+    "published_to_remote": true,
+    "published_remotes": [
+      "https://github.com/vacterro/FastVRecorder.git",
+      "https://gitlab.com/vacuum34/FastVRecorder.git"
+    ]
   },
   "artifact": {
     "name": "FastVRecorder-0.0.6-win-x64.zip",

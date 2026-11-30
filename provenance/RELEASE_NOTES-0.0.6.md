@@ -122,9 +122,11 @@ portable, self-contained win-x64 build; no installer and no external .NET runtim
 - Packaging is byte-reproducible from the recorded staged tree; byte-reproducible compilation is
   not claimed, because build inputs also include project properties, the SDK version, media,
   themes, languages and other packaged resources.
-- Publication status: **PUBLICATION_PENDING_AUTH.** `git ls-remote --tags origin` lists
-  `v0.0.1`–`v0.0.5` only; the local `v0.0.6` tag was never published, and GitHub credentials on
-  this host are invalid (`gh api user` returns HTTP 401), so no push or upload was attempted.
+- Publication status: **PUBLISHED.** `main` (`802a383`) and the annotated `v0.0.6` tag
+  (`3312f1a`, peeled to `401c76b`) are present on both
+  `github.com/vacterro/FastVRecorder` and `gitlab.com/vacuum34/FastVRecorder`.
+  The candidate ZIP was not re-uploaded: its SHA-256 and all 345 manifest-owned entries were
+  re-verified locally against `publish-manifest.json` before publication.
 
 ## Release surface (T-14 candidate)
 
