@@ -122,7 +122,7 @@ portable, self-contained win-x64 build; no installer and no external .NET runtim
 - Packaging is byte-reproducible from the recorded staged tree; byte-reproducible compilation is
   not claimed, because build inputs also include project properties, the SDK version, media,
   themes, languages and other packaged resources.
-- Publication status: **PUBLISHED.** `main` (`4b4ef86`) and the annotated `v0.0.6` tag
+- Publication status: **PUBLISHED.** `main` (`430df22`) and the annotated `v0.0.6` tag
   (`3312f1a`, peeled to `401c76b`) are present on both
   `github.com/vacterro/FastVRecorder` and `gitlab.com/vacuum34/FastVRecorder`.
   The candidate ZIP was not re-uploaded: its SHA-256 and all 345 manifest-owned entries were
